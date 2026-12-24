@@ -1,0 +1,77 @@
+// Stands in for claude and codex, using the real commit tool. Workers obey commands in their prompt:
+// WRITE <file> <text> | COMMIT <subject> | <description> | SLEEP <ms> | FAIL | NEEDS <file> | SAY <text>
+import fs from 'node:fs';
+import { spawn } from 'node:child_process';
+const args = process.argv.slice(2);
+const kind = args.shift();
+if (args[0] === 'auth' || args[0] === 'login' || args[0] === 'logout') {
+  const dir = kind === 'claude' ? process.env.CLAUDE_CONFIG_DIR : process.env.CODEX_HOME;
+  const signedIn = !dir?.includes('accounts') || fs.existsSync(`${dir}/signed-in`);
+  if (kind === 'claude') console.log(JSON.stringify({ loggedIn: signedIn, email: 'me@example.com', subscriptionType: 'pro' }));
+  process.exit(signedIn ? 0 : 1);
+}
+if (args[1] === '/usage') {
+  console.log(JSON.stringify({ result: 'Current session: 4% used \u00b7 5m of 5h \u00b7 resets Dec 24, 5pm (Zone)\nCurrent week (all models): 19% used \u00b7 day 2 of 7 \u00b7 resets Dec 29, 1pm (Zone)' }));
+  process.exit(0);
+}
+if (args.includes('--input-format')) { // the models of the account
+  console.log(JSON.stringify({ type: 'control_response', response: { subtype: 'success', response: { models: [{ value: 'default', displayName: 'Default' }, { value: 'opus', displayName: 'Opus 9', supportedEffortLevels: ['low', 'max'] }] } } }));
+  await new Promise((r) => setTimeout(r, 5000));
+}
+if (args[0] === 'app-server') {
+  const replies = { initialize: {}, 'account/read': { account: { email: 'me@example.com', planType: 'plus' } }, 'account/rateLimits/read': { rateLimits: { primary: { usedPercent: 3, windowDurationMins: 300, resetsAt: 1798131615 }, secondary: { usedPercent: 15, windowDurationMins: 10080, resetsAt: 1798329316 } } }, 'model/list': { data: [{ id: 'gpt-x', displayName: 'GPT X', supportedReasoningEfforts: [{ reasoningEffort: 'ultra' }] }], nextCursor: 'more' } };
+  for await (const line of (await import('node:readline')).createInterface({ input: process.stdin })) { const m = JSON.parse(line); if (m.id !== undefined) console.log(JSON.stringify({ id: m.id, result: m.params?.cursor ? { data: [{ id: 'gpt-y', displayName: 'GPT Y' }, { id: 'gpt-z', displayName: 'Z', hidden: true }] } : replies[m.method] })); }
+  process.exit(0);
+}
+const prompt = fs.readFileSync(0, 'utf8');
+const out = (o) => console.log(JSON.stringify(o));
+const say = (text) => out(kind === 'claude' ? { type: 'assistant', message: { content: [{ type: 'text', text }] } } : { type: 'item.completed', item: { id: 'x', type: 'agent_message', text } });
+const reply = (text, data) => {
+  if (kind === 'claude') out({ type: 'result', is_error: false, result: text, structured_output: data });
+  else fs.writeFileSync(args[args.indexOf('-o') + 1], data ? JSON.stringify(data) : text);
+};
+function commit(subject, description) {
+  const work = kind === 'claude' ? JSON.parse(args[args.indexOf('--mcp-config') + 1]).mcpServers.work
+    : Object.fromEntries(args.filter((a) => /^mcp_servers\.work\.(command|args)=/.test(a)).map((a) => [a.match(/work\.(\w+)=/)[1], JSON.parse(a.slice(a.indexOf('=') + 1))]));
+  return new Promise((resolve) => {
+    const p = spawn(work.command, work.args, { stdio: ['pipe', 'pipe', 'inherit'] });
+    let answer = '';
+    p.stdout.on('data', (d) => { answer += d; });
+    p.on('close', () => {
+      if (kind === 'claude') {
+        out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'c', name: 'mcp__work__commit', input: {} }] } });
+        out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'c' }] } });
+      } else out({ type: 'item.completed', item: { id: 'c', type: 'mcp_tool_call', tool: 'commit' } });
+      resolve(JSON.parse(answer).result.content[0].text);
+    });
+    p.stdin.end(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'commit', arguments: { subject, description } } })}\n`);
+  });
+}
+if (prompt.startsWith('You plan work')) {
+  const plans = JSON.parse(prompt.slice(prompt.indexOf('The task:\n') + 10));
+  if (process.env.FAKE_PROMPTS) fs.appendFileSync(process.env.FAKE_PROMPTS, `${prompt}\n=====\n`);
+  reply('', /previous plan was rejected|wants this changed/.test(prompt) ? plans.at(-1) : plans[0]);
+} else if (prompt.startsWith('Review another')) {
+  // A repair passes the second look.
+  reply('', prompt.includes('Fix their causes') ? { verdict: 'good', issues: [] } : { verdict: 'needs_changes', issues: [`checked by ${kind}`] });
+} else {
+  await obey(prompt);
+  reply('finished');
+}
+async function obey(text) {
+  for (const [, cmd, rest] of text.matchAll(/^(?:- )?(WRITE|COMMIT|SLEEP|FAIL|NEEDS|SAY|LIMIT|ARGS|WAIT|ONCE) ?(.*)$/gm)) {
+    if (cmd === 'FAIL') { console.error('told to fail'); process.exit(3); }
+    if (cmd === 'ARGS') fs.writeFileSync(rest, args.join(' '));
+    if (cmd === 'LIMIT' && rest === kind) { // the plan's allowance ran out
+      out(kind === 'claude' ? { type: 'result', is_error: true, result: "You've hit your session limit" } : { type: 'turn.failed', error: { message: "You've hit your usage limit." } });
+      process.exit(1);
+    }
+    if (cmd === 'SAY') say(rest);
+    if (cmd === 'SLEEP') await new Promise((r) => setTimeout(r, Number(rest)));
+    if (cmd === 'NEEDS' && !fs.existsSync(rest)) { console.error(`missing ${rest}`); process.exit(4); }
+    if (cmd === 'WRITE') { const [f, ...t] = rest.split(' '); fs.writeFileSync(f, `${t.join(' ')}\n`); }
+    if (cmd === 'WAIT') while (!fs.existsSync(rest)) await new Promise((r) => setTimeout(r, 100));
+    if (cmd === 'ONCE') { if (fs.existsSync(rest)) return; fs.writeFileSync(rest, ''); } // stop here the second time
+    if (cmd === 'COMMIT') { const answer = await commit(...rest.split(' | ')); if (answer.includes('The user sent')) await obey(answer); }
+  }
+}

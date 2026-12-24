@@ -1,0 +1,223 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { openWindow } from '../src/accounts.mjs';
+import { createApp, listen } from '../src/server.mjs';
+import { makeReader, plainCommand } from '../src/agents.mjs';
+import { bins, setup, sub, plan, two } from './helpers.mjs';
+
+async function app(t) {
+  const signIns = [], opened = [];
+  let a;
+  // Registered before setup's own clean-up, so agents are gone before their folder is.
+  t.after(async () => { for (const r of a.active.values()) { r.stop(); await r.finished; } a.server.closeAllConnections(); a.server.close(); });
+  const x = setup(t, { git: false });
+  const agents = async () => ({ claude: { ok: true, command: bins.claude }, codex: { ok: true, command: bins.codex }, kimi: { ok: false, problem: 'not installed' } });
+  a = createApp({ home: x.home, agents, openSignIn: (...args) => signIns.push(args), openCommand: (...args) => opened.push(args), gh: [process.execPath, path.join(import.meta.dirname, 'fake-gh.mjs')], userHome: x.home });
+  const { url } = await listen(a, 45000 + Math.floor(Math.random() * 9000));
+  const get = async (p) => (await fetch(url + p)).json();
+  const post = async (p, body = {}, headers = {}) => { const r = await fetch(url + p, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: url, ...headers }, body: JSON.stringify(body) }); return { code: r.status, ...(await r.json()) }; };
+  // Reads the event stream until `until` matches, then disconnects.
+  const watch = async (id, until, last) => {
+    const stop = new AbortController();
+    const res = await fetch(`${url}/api/runs/${id}/events`, { signal: stop.signal, headers: last ? { 'Last-Event-ID': String(last) } : {} });
+    const seen = [];
+    let buffer = '';
+    try {
+      for await (const chunk of res.body.pipeThrough(new TextDecoderStream())) {
+        buffer += chunk;
+        const parts = buffer.split('\n\n');
+        buffer = parts.pop();
+        for (const p of parts) { const d = p.match(/^data: (.*)$/m); if (d && !p.startsWith('event: end')) { seen.push(JSON.parse(d[1])); if (until(seen.at(-1))) { stop.abort(); return seen; } } }
+      }
+    } catch (e) { if (!stop.signal.aborted) throw e; }
+    return seen;
+  };
+  return { x, url, signIns, opened, get, post, watch, start: (p, o) => post('/api/runs', { folder: x.repo, task: JSON.stringify([p]), agreed: 'new', ...o }) };
+}
+const isAsk = (kind) => (e) => e.type === 'ask' && e.kind === kind;
+
+describe('server', { concurrency: 3 }, () => {
+  it('edits a plan, keeps work, tries it, sends it, continues it and follows it up', async (t) => {
+    const a = await app(t);
+    process.env.FAKE_GH_LOG = path.join(a.x.home, '..', 'gh.log');
+    const { id } = await a.start(two, { fix: true });
+    const answer = async (kind, body) => { const seen = await a.watch(id, (e) => isAsk(kind)(e) && e.n > last); last = seen.at(-1).n; return a.post(`/api/runs/${id}/answer`, { ask: last, ...body }); };
+    let last = 0;
+    const q = (await a.watch(id, isAsk('plan'))).at(-1).n;
+    assert.equal((await a.get('/api/state')).runs[0].asking, 'plan');
+    assert.match((await a.post(`/api/runs/${id}/answer`, { ask: q, yes: true, plan: { subtasks: [] } })).error, /would not work/);
+    assert.match((await a.post(`/api/runs/${id}/message`, { lane: 'a', text: 'hi' })).error, /not being worked on/);
+    assert.equal((await a.post(`/api/runs/${id}/try`, { command: 'x' })).code, 400);
+    await answer('plan', { yes: true, plan: { subtasks: [two.subtasks[0]] } });
+    await answer('merge', { yes: false });
+    await a.watch(id, () => false);
+    assert.equal((await a.get('/api/state')).runs[0].next, 'merge');
+
+    assert.equal((await a.post(`/api/runs/${id}/try`, { command: 'npm start' })).code, 200);
+    assert.match(a.opened[0][0], /merged$/);
+    assert.equal(a.opened[0][1], 'npm start');
+    assert.equal((await a.post(`/api/runs/${id}/github`, { action: 'push' })).code, 400);
+    const bare = path.join(a.x.home, '..', 'bare.git');
+    a.x.g('init', '-q', '--bare', bare);
+    a.x.g('remote', 'add', 'origin', bare);
+    assert.equal((await a.post(`/api/runs/${id}/github`, { action: 'pr' })).url, 'https://github.com/me/x/pull/1');
+    assert.match(a.x.g('--git-dir', bare, 'branch'), /combined-/);
+    assert.match(fs.readFileSync(process.env.FAKE_GH_LOG, 'utf8'), /"--base","main"[\s\S]*- do a/);
+
+    const next = await a.post('/api/runs', { parent: id, task: JSON.stringify([plan(sub('c', 'codex', ['c.txt'], 'NEEDS a.txt\nWRITE c.txt C'))]) });
+    assert.equal(next.code, 200);
+    assert.equal((await a.watch(next.id, () => true))[0].parent.id, id);
+    assert.equal((await a.post(`/api/runs/${id}/delete`)).code, 400);
+    await a.post(`/api/runs/${next.id}/stop`);
+    await a.watch(next.id, () => false);
+    assert.equal((await a.post(`/api/runs/${id}/continue`)).code, 200);
+    await answer('merge', { yes: true });
+    await a.watch(id, () => false);
+    assert.ok(a.x.has('a.txt') && !a.x.has('b.txt'));
+    assert.equal((await a.post(`/api/runs/${id}/continue`)).code, 400);
+    assert.equal((await a.post(`/api/runs/${id}/github`, { action: 'push' })).code, 200);
+    assert.equal(a.x.g('--git-dir', bare, 'rev-parse', 'main'), a.x.g('rev-parse', 'main'));
+    a.x.g('remote', 'remove', 'origin');
+    assert.match((await a.post(`/api/runs/${id}/github`, { action: 'push', name: 'x y' })).error, /repository name/);
+    assert.match((await a.post(`/api/runs/${id}/github`, { action: 'push', name: 'x' })).error, /told to fail/);
+    assert.match(fs.readFileSync(process.env.FAKE_GH_LOG, 'utf8'), /"repo","create","x","--private"/);
+  });
+  it('lists, writes and removes skills', async (t) => {
+    const a = await app(t);
+    assert.equal((await a.post('/api/skills', { name: 'My way', description: 'When', text: 'Do' })).id, 'my-way');
+    const { skills } = await a.get('/api/skills');
+    assert.deepEqual(skills, [{ id: 'my-way', name: 'my-way', description: 'When', from: 'Yours' }]);
+    assert.equal((await a.get('/api/skills/my-way')).text.trim(), 'Do');
+    assert.equal((await a.post('/api/skills/my-way/remove')).code, 200);
+    assert.deepEqual((await a.get('/api/skills')).skills, []);
+  });
+  it('runs a task, and a reconnecting page sees everything once', async (t) => {
+    const a = await app(t);
+    const { id } = await a.start(two);
+    const first = await a.watch(id, isAsk('plan'));
+    assert.equal((await a.start(two)).code, 400);
+    assert.equal((await a.post(`/api/runs/${id}/delete`)).code, 400);
+    assert.equal((await a.post(`/api/runs/${id}/answer`, { ask: first.at(-1).n, yes: true })).code, 200);
+    assert.equal((await a.post(`/api/runs/${id}/answer`, { ask: first.at(-1).n, yes: true })).code, 400);
+    const more = await a.watch(id, isAsk('merge'), first.at(-1).n);
+    await a.post(`/api/runs/${id}/answer`, { ask: more.at(-1).n, yes: true });
+    const all = await a.watch(id, () => false);
+    assert.deepEqual(all.map((e) => e.n), all.map((_, i) => i + 1));
+    assert.equal(more[0].n, first.at(-1).n + 1);
+    assert.equal(all.at(-1).status, 'merged');
+    assert.ok(a.x.has('a.txt'));
+    const c = all.find((e) => e.type === 'changes');
+    assert.match((await a.get(`/api/runs/${id}/diff?from=${c.from}&to=${c.to}`)).text, /\+A/);
+    assert.match((await a.get(`/api/runs/${id}/diff?from=--output=x&to=${c.to}`)).error, /does not exist/);
+    assert.equal((await a.get('/api/state')).runs[0].status, 'merged');
+    assert.equal((await a.post(`/api/runs/${id}/delete`)).code, 200);
+    assert.deepEqual((await a.get('/api/state')).runs, []);
+  });
+  it('stops a working agent', async (t) => {
+    const a = await app(t);
+    const { id } = await a.start(plan(sub('a', 'claude', ['a.txt'], 'SAY ready\nSLEEP 60000')));
+    const q = await a.watch(id, isAsk('plan'));
+    await a.post(`/api/runs/${id}/answer`, { ask: q.at(-1).n, yes: true });
+    await a.watch(id, (e) => e.text === 'ready');
+    await a.post(`/api/runs/${id}/stop`);
+    assert.equal((await a.watch(id, () => false)).at(-1).status, 'stopped');
+  });
+  it('stops while a question is open', async (t) => {
+    const a = await app(t);
+    const { id } = await a.start(two);
+    await a.watch(id, isAsk('plan'));
+    await a.post(`/api/runs/${id}/stop`);
+    assert.equal((await a.watch(id, () => false)).at(-1).status, 'stopped');
+  });
+  it('refuses other websites', async (t) => {
+    const a = await app(t);
+    assert.equal((await a.post('/api/runs', {}, { Origin: 'https://evil.example' })).code, 403);
+    assert.equal((await a.post('/api/runs', {}, { 'Content-Type': 'text/plain' })).code, 403);
+    const code = await new Promise((r) => http.get(`${a.url}/api/state`, { headers: { Host: 'evil.example' } }, (res) => { res.resume(); r(res.statusCode); }));
+    assert.equal(code, 403);
+    assert.equal((await fetch(`${a.url}/../package.json`)).status, 404);
+    assert.match((await a.get('/api/folders?path=drives')).folders.map((f) => f.path).join(), /C:/);
+  });
+});
+
+describe('accounts', () => {
+  it('keeps each sign-in apart and shows its usage', async (t) => {
+    const a = await app(t);
+    const view = async () => { for (;;) { const v = await a.get('/api/accounts'); if (!v.accounts.some((x) => x.checking)) return v; await new Promise((r) => setTimeout(r, 100)); } };
+    const { id } = await a.post('/api/accounts', { agent: 'claude', name: 'Work' });
+    assert.equal((await a.post('/api/accounts', { agent: 'claude', name: 'work' })).code, 400);
+    let v = await view();
+    assert.deepEqual(v.accounts.map((x) => [x.id, x.status.signedIn]), [['claude-main', true], [id, false], ['codex-main', true]]);
+    assert.deepEqual(v.accounts[0].status.windows, [{ name: '5 hours', used: 4, resets: 'Dec 24, 5pm' }, { name: 'Week', used: 19, resets: 'Dec 29, 1pm' }]);
+    assert.deepEqual(v.accounts[2].status.windows.map((w) => [w.name, w.used]), [['5 hours', 3], ['Week', 15]]);
+    assert.deepEqual(v.models.codex, [{ id: 'gpt-x', name: 'GPT X', efforts: ['ultra'] }, { id: 'gpt-y', name: 'GPT Y', efforts: [] }]);
+    assert.deepEqual(v.models.claude, [{ id: 'opus', name: 'Opus 9', efforts: ['low', 'max'] }]);
+    assert.match((await a.start(two, { accounts: { claude: id } })).error, /"Work" is not signed in/);
+    assert.match((await a.start(two, { models: { claude: '--bad' } })).error, /not a model name/);
+    await a.post(`/api/accounts/${id}/signin`);
+    const [, args, env] = a.signIns[0];
+    assert.deepEqual(args.slice(-2), ['auth', 'login']);
+    assert.ok(env.CLAUDE_CONFIG_DIR.endsWith(id));
+    fs.writeFileSync(path.join(env.CLAUDE_CONFIG_DIR, 'signed-in'), '');
+    const run = await a.start(two, { accounts: { claude: id }, models: { claude: 'opus' } });
+    assert.equal(run.code, 200);
+    assert.equal((await a.watch(run.id, (e) => e.type === 'run')).at(-1).using.claude.account, 'Work');
+    assert.equal((await a.post(`/api/accounts/${id}/remove`)).code, 400);
+    await a.post(`/api/runs/${run.id}/stop`);
+    await a.watch(run.id, () => false);
+    v = await view();
+    assert.equal(v.last.accounts.claude, id);
+    assert.equal(v.last.models.claude, 'opus');
+    assert.equal((await a.post(`/api/accounts/${id}/remove`)).code, 200);
+    assert.ok(!fs.existsSync(env.CLAUDE_CONFIG_DIR));
+    assert.equal((await a.post('/api/accounts/claude-main/remove')).code, 400);
+  });
+  it('notices agents added to the config, and starts tasks without the ones left out', async (t) => {
+    const a = await app(t);
+    const state = async () => { for (;;) { const s = await a.get('/api/state'); if (!s.agents.some((x) => x.checking)) return s; await new Promise((r) => setTimeout(r, 50)); } };
+    assert.deepEqual((await state()).agents.map((x) => [x.id, x.ok]), [['claude', true], ['codex', true]]);
+    const { file, presets } = await a.get('/api/config');
+    assert.ok(presets.some((p) => p.id === 'deepseek' && p.key === 'DEEPSEEK_API_KEY'));
+    assert.equal((await a.post('/api/config/add', { id: 'kimi' })).code, 200);
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('"codex": {}', '"codex": {}, "odd": {}'));
+    const s = await state();
+    assert.deepEqual(s.agents.map((x) => [x.id, x.ok]), [['claude', true], ['codex', true], ['kimi', false]]);
+    assert.match(s.problems[0], /"odd"/);
+    assert.match((await a.start(two, { agents: ['claude', 'kimi'] })).error, /Kimi: not installed.*Leave it out/);
+    assert.match((await a.start(two, { agents: [] })).error, /at least one/);
+    const { id } = await a.start(two, { agents: ['claude'] });
+    assert.deepEqual(Object.keys((await a.watch(id, (e) => e.type === 'run')).at(-1).using), ['claude']);
+    await a.post(`/api/runs/${id}/stop`);
+  });
+  it('opens sign-in windows with the account folder set', { skip: process.platform !== 'win32' }, async (t) => {
+    const x = setup(t, { git: false });
+    const script = path.join(x.home, 'a b.cjs'), out = path.join(x.home, 'out.txt');
+    fs.mkdirSync(x.home);
+    fs.writeFileSync(script, `require('fs').writeFileSync(${JSON.stringify(out)}, process.env.CODEX_HOME + process.argv[2])`);
+    openWindow(process.execPath, [script, 'login'], { ...process.env, CODEX_HOME: 'here-' });
+    for (let i = 0; i < 80 && !fs.existsSync(out); i++) await new Promise((r) => setTimeout(r, 100));
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(fs.readFileSync(out, 'utf8'), 'here-login');
+  });
+});
+
+describe('reading agent output', () => {
+  const read = (agent, ...msgs) => { const acts = []; let commits = 0; const r = makeReader(agent, { cwd: process.cwd(), act: (a) => acts.push(a), committed: () => commits++ }); msgs.forEach((m) => r(typeof m === 'string' ? m : JSON.stringify(m))); return { acts, commits }; };
+  it('unwraps PowerShell', () => {
+    assert.equal(plainCommand('"C:\\W\\powershell.exe" -Command \'npm test\''), 'npm test');
+    assert.equal(plainCommand('"C:\\W\\powershell.exe" -Command "node -e \\"1\\""'), 'node -e "1"');
+    assert.equal(plainCommand('npm test'), 'npm test');
+  });
+  it('claude edits and commits', () => {
+    const use = (id, name, input) => ({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name, input }] } });
+    const r = read('claude', 'not json', use('1', 'Edit', { file_path: 'src/a.js', old_string: 'x', new_string: 'y' }), use('2', 'mcp__work__commit', {}), { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: '2' }] } }, { type: 'assistant', message: { content: [{ type: 'thinking', thinking: '' }] } });
+    assert.deepEqual(r, { acts: [{ kind: 'edit', text: 'src/a.js', detail: '-x\n+y' }], commits: 1 });
+  });
+  it('codex commands', () => {
+    const r = read('codex', { type: 'item.completed', item: { id: 'i', type: 'command_execution', command: 'npm test', aggregated_output: 'ok\n', exit_code: 0 } });
+    assert.deepEqual(r.acts, [{ kind: 'command', id: 'i', text: 'npm test', state: 'done', exit: 0, detail: 'ok' }]);
+  });
+});

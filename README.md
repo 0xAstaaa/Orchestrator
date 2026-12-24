@@ -1,0 +1,173 @@
+# Orchestrator
+
+Give it one coding task. One AI rewrites and splits it, your coding agents work on their parts at the same time while you watch, and you decide whether the result goes into your project.
+
+It works with Claude Code, Codex, DeepSeek, Kimi, OpenCode, Gemini, Qwen Code, and any other agent that runs from the command line. It uses the programs and sign-ins you already have. There is nothing to install besides [Node.js](https://nodejs.org) 22 or newer and [Git](https://git-scm.com).
+
+## Open it
+
+On Windows, double-click `Orchestrator.cmd`. On any system, run this in the project folder:
+
+```
+node bin/orchestrate.mjs
+```
+
+Your browser opens at http://127.0.0.1:4317. Keep the terminal window open; closing it stops the agents.
+
+## Agents
+
+Your agents are listed in a config file, made on first use:
+
+- Windows: `%USERPROFILE%\.orchestrator\config.json`
+- macOS and Linux: `~/.orchestrator/config.json`
+
+**Edit config** on the **Agents** page opens it. Changes count as soon as you save. For agents Orchestrator knows, the name is enough. Their programs are found by themselves, in the newest version on your computer:
+
+```json
+{
+  "agents": {
+    "claude": {},
+    "codex": {},
+    "deepseek": {},
+    "kimi": {}
+  }
+}
+```
+
+| Name | Runs | You need |
+|---|---|---|
+| `claude` | Claude Code | a sign-in |
+| `codex` | Codex | a sign-in |
+| `deepseek` | DeepSeek's models in Claude Code's program | the program, and `DEEPSEEK_API_KEY` |
+| `kimi` | Kimi Code CLI | a sign-in |
+| `kimi-api` | Kimi's models in Claude Code's program | the program, and `MOONSHOT_API_KEY` |
+| `opencode` | OpenCode, with every service set up in it | OpenCode |
+| `gemini` | Gemini CLI | a sign-in |
+| `qwen` | Qwen Code | a sign-in |
+
+Keys are read from environment variables. Set one like this, then start Orchestrator again:
+
+```powershell
+[Environment]::SetEnvironmentVariable('DEEPSEEK_API_KEY', 'your key', 'User')
+```
+
+`node bin/orchestrate.mjs doctor` shows each agent, where its program was found, and what is missing.
+
+### Add any other agent
+
+Describe how its program does one task and exits:
+
+```json
+"my-agent": {
+  "name": "My Agent",
+  "command": "my-agent",
+  "args": ["run", "--yes", "--json"],
+  "readArgs": ["run", "--read-only", "--json"],
+  "modelArgs": ["--model", "{model}"],
+  "models": { "command": ["models", "list"] },
+  "about": "Good at user interfaces."
+}
+```
+
+| Setting | Meaning |
+|---|---|
+| `command` | The program's name, or its full path. Left out, the agent's name is used. |
+| `args` | The words that make it do one task without asking questions. The task is sent as input, or put where you write `{prompt}`, or saved to a file whose path replaces `{promptFile}`. |
+| `readArgs` | The same, but not allowed to change files. Without it, the agent cannot make plans. |
+| `modelArgs`, `effortArgs` | Added when you choose a model or thinking effort. `{model}` and `{effort}` are replaced. |
+| `models` | A list of names, or `{ "command": [...] }` for the words that make the program print them. |
+| `modelsUrl` | An address that lists the models of a service, instead of `models`. |
+| `login` | The words that start its sign-in, for the **Sign in** button. |
+| `about` | What it is good at. The planner reads this when it shares out the work. |
+| `env` | Environment variables for it. `${NAME}` is replaced by the value of that variable. |
+| `skills` | Extra folders with skills, such as `["~/.my-agent/skills"]`. |
+| `color` | Its colour in the app, such as `"#2f9e6e"`. |
+| `preset` | Start from a known agent, for example to have OpenCode twice with different names. |
+| `enabled` | `false` keeps the entry but does not use it. |
+
+A service that offers Claude's interface can run in Claude Code's program: use `"engine": "claude"` with `"key": "${YOUR_KEY}"` and `ANTHROPIC_BASE_URL` in `env`. It gets its own settings folder and never sees your Claude sign-in.
+
+### Models
+
+Each agent is asked for its own list, so new models appear by themselves once its program is up to date. Choose the model and thinking effort for each agent when you start a task. **Another model** takes a name that is not on the list.
+
+### Accounts and usage
+
+Claude and Codex can have several accounts, each with its own settings folder. **Sign in** opens the official sign-in in a separate window; this app never sees your password. Only add accounts that are your own. The **Agents** page shows how much of each limit is used and when it resets.
+
+When a limit is reached, the task pauses and keeps the work done so far. You can let another agent finish that part, wait for the reset, or stop that part. It does not jump to another account by itself, because OpenAI's terms forbid getting around rate limits.
+
+## What happens in a task
+
+1. You describe the task and choose a folder. Any folder works, even an empty one. You can leave agents out of a task.
+2. The planner reads the project and proposes 1 to 4 parts. You can change any part, give it to another agent, remove parts, or ask for a different plan. Nothing is touched until you accept it.
+3. Each agent works in its own copy of the project, on its own branch named after the agent and its part, such as `kimi-dark-mode`. After each step it makes a described git commit. You see its messages, files, commands and commits live, and can send it a message. It reads the message at its next commit, or right after it finishes.
+4. The parts are combined, then tested and cross-checked by another agent if you asked for that. Problems they find are sent back to be fixed, up to two rounds.
+5. You choose **Merge** or **Keep separate**. The agents' branches stay, so you can look back at each commit. **Delete task** removes them.
+
+Afterwards you can:
+
+- **Plan follow-up:** type what should change or come next. The planner knows what was done before.
+- **Continue** a task that was stopped, failed or cut off. It goes on from its last commit.
+- **Merge now:** merge work you kept separate earlier.
+- **Try it:** run the result in its own window, before or after merging.
+- **Send to GitHub:** send a merged project, or open a pull request for work you kept separate. New repositories are private unless you tick the box. This needs the [GitHub CLI](https://cli.github.com), and nothing is sent until you confirm.
+- Click the bell to get a notification when a task needs you.
+
+## Commits are yours
+
+Every commit is made in your name: the one git uses, or the one in the config:
+
+```json
+"commits": { "name": "Your name", "email": "you@example.com" }
+```
+
+No agent and no bot appears as author, and "Co-authored-by" or "Generated with" lines that agents add are taken out. If git does not know your name, the task stops and tells you, instead of using another one.
+
+## Skills
+
+A skill is a folder with a `SKILL.md` file: instructions for one kind of work. Orchestrator finds the skills of all your agents (Claude and its plugins, Codex, Kimi, OpenCode, Gemini, Qwen Code, Copilot, Cursor), the shared ones in `~/.agents/skills`, and those in the project you work on. Install one for any agent and every agent can use it.
+
+With **Use all my skills where they fit**, the planner picks from all of them for each part. You can also choose skills that must be used, change them per part in the plan, or write your own on the **Skills** page. Only install skills you trust, since the agents follow them.
+
+## Git is handled for you
+
+- **No git in the folder:** it is set up when you accept the plan, with a first commit of your files. Packages, build output, `.env` files and keys are left out.
+- **Unsaved changes:** they are listed, then committed first when you accept the plan.
+- **Changes you make while the agents work** are never overwritten.
+- Very broad folders, such as your whole user folder or Documents, are refused.
+
+## Safety limits
+
+- Agents that run in Claude Code's program can edit files in their copy but cannot run commands. Codex can run commands in its own sandbox.
+- **Other programs** (Kimi, OpenCode, Gemini, Qwen Code and ones you add) run without questions and with your normal permissions. They are started in their own copy of the project, but nothing except their own rules keeps them inside it.
+- **Try it** and the test and setup commands also run with your normal permissions, and the tests run code the agents just wrote. Leave them empty if you want to read the changes first.
+- Your git hooks do not run on the commits or merges made here.
+- The app listens only on this computer and refuses requests from other websites.
+- Every task counts towards your agents' usage limits or costs.
+
+## Use it in the terminal
+
+```
+node bin/orchestrate.mjs "your task" --agents claude,kimi --review --fix --test "npm test"
+```
+
+`--help` lists all the options.
+
+## Develop
+
+`npm test` uses stand-in agents, so it costs nothing. There are no packages to install.
+
+| File | What it does |
+|---|---|
+| `src/orchestrate.mjs` | The flow from plan to merge |
+| `src/config.mjs` | The config and the known agents |
+| `src/find.mjs` | Finds programs |
+| `src/agents.mjs` | Starts agents and reads their live output |
+| `src/accounts.mjs` | Accounts, usage and models |
+| `src/plan.mjs` | What agents are told, and checks on plans |
+| `src/commit-tool.mjs`, `src/git-hook.mjs` | How agents commit and get your messages |
+| `src/skills.mjs`, `src/github.mjs`, `src/git.mjs` | Skills, GitHub, git |
+| `src/server.mjs`, `web/` | The local server and the page |
+
+History is kept in `~/.orchestrator`, outside this folder.

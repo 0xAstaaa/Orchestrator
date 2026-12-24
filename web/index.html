@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orchestrator</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<aside class="side">
+  <div class="side-top">
+    <a class="brand" href="#new"><img src="/icon.svg" alt="" width="28" height="28">Orchestrator</a>
+    <span class="side-buttons"><button id="bell" class="icon-button" type="button"></button><button id="theme" class="icon-button" type="button"></button></span>
+  </div>
+  <a class="button new" href="#new" id="new-task"></a>
+  <nav aria-label="Tasks"><ul id="runs" class="runs"></ul></nav>
+  <a id="skills-link" class="side-link" href="#skills"></a>
+  <a id="usage" class="usage" href="#accounts" aria-label="Agents, accounts and usage"></a>
+</aside>
+<main id="main" tabindex="-1"></main>
+<p id="toast" class="toast" role="alert" hidden></p>
+<script type="module" src="/app.js"></script>
+</body>
+</html>
