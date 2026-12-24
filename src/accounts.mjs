@@ -114,7 +114,7 @@ export function readCodexUsage(limits) {
  */
 function converse([file, ...prefix], args, env, begin, next) {
   return new Promise((resolve) => {
-    const child = spawn(file, [...prefix, ...args], { env, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] });
+    const child = spawn(file, [...prefix, ...args], { env, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], detached: process.platform !== 'win32' }); // its own group, so killTree reaches its helpers
     let over = false;
     const end = () => {
       if (over) return;

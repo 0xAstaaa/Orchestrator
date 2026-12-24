@@ -22,7 +22,7 @@ export const REVIEW_SCHEMA = object({
 /** `offered` are the skills the planner may give to parts; `before` tells what earlier tasks did; `change` is the user's wish for a new plan. */
 const abilities = (a) => (a.engine === 'claude' ? 'reads and edits files, but cannot run commands' : a.engine === 'codex' ? 'reads and edits files, and can run commands in a sandbox without network access' : 'reads and edits files, and can run commands');
 
-export function plannerPrompt(task, { agents, problems, offered = [], wanted = [], before, change } = {}) {
+export function plannerPrompt(task, { agents, problems, offered = [], wanted = [], before, change, files = [] } = {}) {
   return `You plan work for ${agents.length === 1 ? 'a coding agent' : `${agents.length} coding agents`}. Read the project in the current directory, rewrite the task clearly, and split it.
 Do not change any files.
 
@@ -46,12 +46,17 @@ ${before}
 You already made this plan:
 ${JSON.stringify(change.plan)}
 The user read it and wants this changed: ${change.text}
-` : ''}
+` : ''}${filesText(files)}
 The task:
 ${task}`;
 }
 
-export function workerPrompt(plan, sub, skills = [], ownGit = false) {
+export const filesText = (files) => (files.length ? `
+The user attached ${files.length === 1 ? 'this file' : 'these files'} to the task. Look at ${files.length === 1 ? 'it' : 'them'} before you start:
+${files.map((f) => `- ${f.path.replaceAll('\\', '/')}`).join('\n')}
+` : '');
+
+export function workerPrompt(plan, sub, skills = [], ownGit = false, files = []) {
   return `You are working alone in your own copy of a project (the current directory). Only change files inside it.
 If CLAUDE.md or AGENTS.md exists in the project root, read it and follow its conventions.
 
@@ -77,11 +82,32 @@ Files you may create or change: ${sub.files.join(', ')}
 ${skills.length ? `
 The user wants these skills used. Before you start, read each file and follow it where it fits your part. It may point to more files in its folder. Skip steps that need tools you do not have, and never change those folders:
 ${skills.map((s) => `- ${s.name}: ${s.dir.replaceAll('\\', '/')}/SKILL.md`).join('\n')}
-` : ''}
+` : ''}${filesText(files)}
 ${sub.prompt}`;
 }
 
 export const messagesText = (texts) => (texts.length ? `\n\nThe user sent this while the work was going on. Follow it, also where it differs from the instructions above:\n${texts.map((t) => `- ${t}`).join('\n')}` : '');
+
+/** The request for whoever brings two clashing versions together. */
+export function clashPrompt({ files, part, others }) {
+  return `Two pieces of finished work changed the same places. Git has started to combine them in the current directory, and could not finish these files:
+${files.map((f) => `- ${f}`).join('\n')}
+
+In them, the lines between <<<<<<< and ======= are the work that was combined first, and the lines between ======= and >>>>>>> are the part that comes in now. Read both versions, and make each file do what both were meant to do. Remove all of these marks. Change other files only when that is needed for the two to work together. Do not start, stop or undo a merge yourself.
+
+The part that comes in now was asked for like this:
+${part.title}
+${part.prompt.slice(0, 6000)}
+
+The work already combined was asked for like this:
+${others.map((o) => `${o.title}\n${o.prompt.slice(0, 4000)}`).join('\n\n')}`;
+}
+
+/** Compare mode: every agent gets the whole task, so there is nothing to plan. */
+export function comparePlan(task, agents, before, skills) {
+  const prompt = `${before ? `This continues earlier work, which is already in the current directory. What happened before:\n${before}\n\n` : ''}Do this whole task by yourself. Other agents do the same task in their own copies, and the user picks the best result.\n\n${task}`;
+  return { rewritten_task: task, reasoning: 'Every agent does the whole task in its own copy. You compare the results and pick one.', run_command: '', subtasks: agents.map((a) => ({ id: `try-${a.id}`.slice(0, 40), title: `${a.name}\u2019s version`, agent: a.id, prompt, files: ['.'], depends_on: [], skills })) };
+}
 
 /** The request for whoever repairs what the tests and the cross-check found. */
 export function fixPrompt({ test, issues }) {
@@ -124,7 +150,7 @@ export function planProblems(plan, ids) {
   const problems = [];
   const byId = new Map();
   for (const s of subs) {
-    if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(s.id) || s.id === 'merged' || /^fix-\d+$/.test(s.id)) problems.push(`"${s.id}" is not a valid id`);
+    if (!/^[a-z0-9][a-z0-9-]{0,39}$/.test(s.id) || s.id === 'merged' || /^(fix|clash)-\d+$/.test(s.id)) problems.push(`"${s.id}" is not a valid id`);
     if (byId.has(s.id)) problems.push(`the id "${s.id}" is used twice`);
     byId.set(s.id, s);
     if (!ids.includes(s.agent)) problems.push(`"${s.id}" uses an unknown agent "${s.agent}"`);

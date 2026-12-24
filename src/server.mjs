@@ -9,6 +9,9 @@ import { findAgent, locate } from './find.mjs';
 import { UserError, inspectFolder, tryGit } from './git.mjs';
 import { findGh, githubState, openPullRequest, pushProject } from './github.mjs';
 import { editedPlan, planProblems } from './plan.mjs';
+import { openQueue, openUploads } from './queue.mjs';
+import { sandboxLogin, sandboxState } from './sandbox.mjs';
+import { addStats, readStats } from './stats.mjs';
 import { listSkills, readSkill, removeSkill, saveSkill } from './skills.mjs';
 import { orchestrate, clean, nextStep, readRun, newRunId, isRunId, defaultHome } from './orchestrate.mjs';
 
@@ -21,6 +24,10 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { retu
 export async function checkAgents(defs, home = defaultHome()) {
   const book = openAccounts(home);
   return Object.fromEntries(await Promise.all(defs.map(async (def) => {
+    if (def.sandbox) {
+      const s = await sandboxState(def);
+      return [def.id, { ok: Boolean(s.command), command: s.command, problem: s.problem }];
+    }
     const found = await findAgent(def);
     if (!found) return [def.id, { ok: false, problem: `${def.command ?? def.engine} was not found on this computer` }];
     const ok = await loginStatus(def, found.command, book.env(`${def.id}-main`));
@@ -30,6 +37,7 @@ export async function checkAgents(defs, home = defaultHome()) {
 
 /** The local web app. Listens only on this computer. */
 export function createApp({ home = defaultHome(), agents: getAgents = checkAgents, openSignIn = openWindow, openCommand = openTerminal, openConfig = openFile, gh = findGh(), userHome } = {}) {
+  let closing = false;
   const active = new Map(); // runId -> { root, stop, answers, listeners, control }
   const defs = () => readConfig(home).agents;
   const defOf = (id) => defs().find((d) => d.id === id);
@@ -47,6 +55,8 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
   const runsDir = path.join(home, 'runs');
   const accounts = openAccounts(home);
   accounts.sweep();
+  const queue = openQueue(home), uploads = openUploads(home);
+  uploads.sweep(new Set(queue.list().flatMap((q) => q.files ?? [])));
   let checkedFor, lastLook = 0;
   const checked = new Map(); // account id -> { at, status, busy }
 
@@ -70,7 +80,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
       const now = checked.get(a.id);
       const { models: _, ...status } = now.status ?? {};
       const def = defOf(a.agent);
-      return { ...a, canSignIn: hasAccounts(def) || Boolean(def.login), status: now.status ? status : null, at: now.at, checking: Boolean(now.busy) };
+      return { ...a, canSignIn: hasAccounts(def) || Boolean(def.login) || Boolean(def.sandbox), status: now.status ? status : null, at: now.at, checking: Boolean(now.busy) };
     });
     const last = accounts.last();
     // Accounts of one agent can offer different models, so the one chosen last goes first.
@@ -107,7 +117,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     // Runs from before agents could be chosen used Claude and Codex, the only ones they have settings for.
     agents: Array.isArray(b.agents) ? b.agents.map(String).filter((x) => defOf(x)) : b.accounts ? Object.keys(b.accounts).filter((x) => defOf(x)) : undefined,
     planner: defOf(b.planner) ? b.planner : undefined, test: text(b.test), setup: text(b.setup),
-    review: Boolean(b.review), fix: Boolean(b.fix), auto: Boolean(b.auto),
+    review: Boolean(b.review), fix: Boolean(b.fix), auto: Boolean(b.auto), compare: Boolean(b.compare), autoMerge: Boolean(b.autoMerge),
     skills: (Array.isArray(b.skills) ? b.skills : []).map(String).slice(0, 50), autoSkills: Boolean(b.autoSkills),
   });
   /** Runs from before options were kept: read what they used from their history. */
@@ -120,19 +130,33 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
   const free = (root) => { if ([...active.values()].some((r) => r.root === root)) throw new UserError('A task is already running in this project. Wait for it, or stop it first.'); };
 
   async function start(b) {
-    const task = String(b.task ?? '').trim();
+    const task = String(b.task ?? '').trim(), attached = (Array.isArray(b.files) ? b.files : []).map(String).slice(0, 10);
+    uploads.find(attached);
     if (!task) throw new UserError('Describe the task first.');
     if (b.parent !== undefined) {
       const before = summary(String(b.parent));
       if (!['merged', 'kept'].includes(before.status)) throw new UserError('Finish this task first.');
-      return launch({ id: newRunId(), task, folder: before.root, options: cleanOptions(optionsOf(before.id)), parent: before.id, agreed: b.agreed });
+      return launch({ id: newRunId(), task, folder: before.root, options: { ...cleanOptions(optionsOf(before.id)), compare: false }, parent: before.id, agreed: b.agreed, files: attached });
     }
     if (!String(b.folder ?? '').trim()) throw new UserError('Choose a project folder first.');
     const options = cleanOptions(b);
-    const started = await launch({ id: newRunId(), task, folder: String(b.folder).trim(), options, agreed: b.agreed });
-    const { planner: _p, test: _t, setup: _s, ...last } = options;
+    const { planner: _p, test: _t, setup: _s, compare: _c, ...last } = options;
+    const { root } = await inspectFolder(String(b.folder).trim());
+    if (b.queue === true && [...active.values()].some((r) => r.root === root)) {
+      accounts.remember(last);
+      return { queued: queue.add({ task, root, options, agreed: b.agreed, files: attached }).id };
+    }
+    const started = await launch({ id: newRunId(), task, folder: root, options, agreed: b.agreed, files: attached });
     accounts.remember(last);
     return started;
+  }
+  /** Start a waiting task now. When that fails it goes back in the queue with the reason. */
+  async function startQueued(item) {
+    try { return await launch({ id: newRunId(), task: item.task, folder: item.root, options: cleanOptions(item.options), agreed: item.agreed, files: item.files }); } catch (e) { queue.putBack(item, e.message); throw e; }
+  }
+  function startNext(root) {
+    const next = queue.list().find((q) => q.root === root && !q.problem);
+    if (next && !closing) startQueued(queue.take(next.id)).catch((e) => { if (!(e instanceof UserError)) console.error(e); });
   }
   async function resume(id) {
     const r = readRun(id, home);
@@ -140,7 +164,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     return launch({ id, task: r.task, folder: r.root, options: cleanOptions(r.options), resume: true });
   }
 
-  async function launch({ id, task, folder: input, options, parent, agreed, resume: again = false }) {
+  async function launch({ id, task, folder: input, options, parent, agreed, files = [], resume: again = false }) {
     const folder = await inspectFolder(input);
     free(folder.root);
     const { author } = readConfig(home);
@@ -165,7 +189,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     run.finished = orchestrate({
       runId: id, task, repo: folder.root, home, userHome, agreed, parent, resume: again, options: { ...options, agents: run.team }, signal: stopper.signal, control: run.control,
       agents: team, author, bins: Object.fromEntries(team.map((d) => [d.id, a[d.id].command])),
-      planner: options.planner, test: options.test, setup: options.setup, review: options.review, fix: options.fix, yes: options.auto,
+      planner: options.planner, test: options.test, setup: options.setup, review: options.review, fix: options.fix, yes: options.auto, compare: options.compare, autoMerge: options.autoMerge, files: uploads.find(files),
       skills: { chosen: options.skills, auto: options.autoSkills }, accounts: chosen, models: options.models, efforts: options.efforts,
       ask: (kind, askId) => new Promise((resolve) => { run.answers.set(askId, { kind, resolve }); }),
       emit: (event) => { begun(); for (const send of run.listeners) send(event); },
@@ -174,10 +198,20 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
       active.delete(id);
       run.accounts.forEach((x) => checked.delete(x)); // their usage has changed
       for (const send of run.listeners) send(null);
+      startNext(run.root);
     });
     await started; // now its files exist, so the page can open it
     if (problem) throw problem;
     return { id };
+  }
+
+  const counted = new Map(); // run id -> { stamp, stats }
+  function allStats() {
+    return addStats(listRuns().map(({ id }) => {
+      const { mtimeMs } = fs.statSync(path.join(runsDir, id, 'events.jsonl'), { throwIfNoEntry: false }) ?? {};
+      if (counted.get(id)?.stamp !== mtimeMs) counted.set(id, { stamp: mtimeMs, stats: readStats(history(id)) });
+      return counted.get(id).stats;
+    }));
   }
 
   /** The folder that holds a task's result: its own copy until it is merged, then the project. */
@@ -261,9 +295,11 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
         const runs = listRuns(), { problems } = readConfig(home);
         return {
           agents: defs().map((d) => ({ id: d.id, name: d.name, color: d.color, canPlan: canPlan(d), hasAccounts: hasAccounts(d), ok: Boolean(a?.[d.id]?.ok), version: a?.[d.id]?.version, problem: a ? a[d.id]?.problem : undefined, checking: !a })),
+          queue: queue.list().map((q) => ({ id: q.id, task: q.task, root: q.root, problem: q.problem })),
           problems, runs, projects: [...new Set(runs.map((r) => r.root))].slice(0, 6),
         };
       }
+      if (area === 'stats') return allStats();
       if (area === 'config') {
         const have = new Set(defs().map((d) => d.id));
         return { file: readConfig(home).file, presets: Object.entries(PRESETS).filter(([x]) => !have.has(x)).map(([x, p]) => ({ id: x, name: p.name, found: locate({ ...p, id: x }).length > 0, key: p.key?.match(/\w+/)?.[0], through: p.engine === 'claude' ? 'Claude' : undefined })) };
@@ -280,6 +316,17 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
       }
       if (area === 'runs' && isRunId(id ?? '') && action === 'diff') return diff(id, url.searchParams);
     }
+    if (req.method === 'POST' && area === 'files') {
+      const body = await readBody(req, 28 * 1024 * 1024); // 20 MB, written as text
+      return uploads.add(body.name, body.data);
+    }
+    if (req.method === 'POST' && area === 'queue') {
+      if (action === 'remove') { queue.take(id); return {}; }
+      if (action !== 'start') return null;
+      const item = queue.list().find((q) => q.id === id);
+      if (item) free(item.root);
+      return startQueued({ ...queue.take(id), problem: undefined });
+    }
     if (req.method === 'POST' && area === 'config') {
       const body = await readBody(req);
       if (id === 'open') { openConfig(readConfig(home).file); return {}; }
@@ -294,6 +341,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
       if (action === 'rename') { accounts.rename(id, body.name); return {}; }
       if (action === 'signin') {
         if (!command) throw new UserError(`${def.name}: ${a.problem}.`);
+        if (def.sandbox) { const [file, ...args] = sandboxLogin(command, def); openSignIn(file, args, accounts.env(id)); return {}; }
         if (!hasAccounts(def) && !def.login) throw new UserError(`${def.name} has no sign-in here.`);
         openSignIn(command[0], [...command.slice(1), ...(def.login ?? (def.engine === 'claude' ? ['auth', 'login'] : ['login']))], accounts.env(id));
         return {};
@@ -340,7 +388,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
           reply = { plan: body.plan };
         }
         run.answers.delete(body.ask);
-        answer.resolve(reply ?? (answer.kind === 'limit' && (['other', 'wait'].includes(body.choice) || typeof body.to === 'string') ? (body.to ? { to: body.to } : body.choice) : body.yes === true));
+        answer.resolve(reply ?? (answer.kind === 'pick' ? String(body.pick ?? '') || false : answer.kind === 'limit' && (['other', 'wait'].includes(body.choice) || typeof body.to === 'string') ? (body.to ? { to: body.to } : body.choice) : body.yes === true));
         return {};
       }
     }
@@ -352,7 +400,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     const hosts = [`127.0.0.1:${port}`, `localhost:${port}`];
     const reply = (code, data) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(data)); };
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Content-Security-Policy', "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+    res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
     res.setHeader('X-Orchestrator', '1');
     // This page can start programs, so only pages it served itself may talk to it.
     if (!hosts.includes(req.headers.host)) return reply(403, { error: 'Open this app at its own address.' });
@@ -375,15 +423,15 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
       else res.end();
     }
   });
-  return { server, active };
+  return { server, active, close: () => { closing = true; } };
 }
 
-async function readBody(req) {
+async function readBody(req, max = 200000) {
   let size = 0;
   const parts = [];
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 200000) throw new UserError('That is too long.');
+    if (size > max) throw new UserError('That is too long.');
     parts.push(chunk);
   }
   try { return JSON.parse(Buffer.concat(parts).toString('utf8') || '{}') ?? {}; } catch { throw new UserError('That request could not be read.'); }

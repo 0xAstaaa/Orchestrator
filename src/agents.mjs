@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { run } from './proc.mjs';
 import { missingKey } from './config.mjs';
+import { identityEnv } from './git.mjs';
+import { runInSandbox } from './sandbox.mjs';
 
 const HOOK = path.join(import.meta.dirname, 'git-hook.mjs');
 const COMMIT_TOOL = path.join(import.meta.dirname, 'commit-tool.mjs');
@@ -47,7 +49,8 @@ function describeTool(name, input, rel) {
 export function makeLooseReader({ cwd, act, hideJson }) {
   const rel = (p) => { const r = path.relative(cwd, path.resolve(cwd, String(p))); return (r && !r.startsWith('..') ? r : String(p)).replace(/\\/g, '/'); };
   const open = new Map();
-  let last = '', part = '', plain = [], error;
+  let last = '', part = '', plain = [], error, usage;
+  const count = (input, output, cached = 0) => { if (input || output) usage = { input: (usage?.input ?? 0) + (input ?? 0), output: (usage?.output ?? 0) + (output ?? 0), cached: (usage?.cached ?? 0) + cached }; };
   const say = (t) => { const x = String(t ?? '').trim(); if (!x) return; last = x; if (!(hideJson && /^[{`]/.test(x))) act({ kind: 'say', text: clip(x) }); };
   const flush = () => { const t = part || plain.join('\n'); part = ''; plain = []; say(t); };
   const tool = (id, name, input) => {
@@ -65,6 +68,8 @@ export function makeLooseReader({ cwd, act, hideJson }) {
     let m;
     try { m = JSON.parse(raw); } catch { m = null; }
     if (!m || typeof m !== 'object') { if (raw.trim()) plain.push(raw.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').trimEnd()); else flush(); return; }
+    if (m.part?.tokens) { const k = m.part.tokens; count((k.input ?? 0) + (k.cache?.read ?? 0) + (k.cache?.write ?? 0), (k.output ?? 0) + (k.reasoning ?? 0), k.cache?.read); }
+    if (m.type === 'result') { const k = m.stats ?? m.usage ?? {}; count((k.input_tokens ?? 0) + (m.usage ? (k.cache_read_input_tokens ?? 0) + (k.cache_creation_input_tokens ?? 0) : 0), k.output_tokens, k.cached ?? k.cache_read_input_tokens); }
     // Text that arrives in pieces belongs together until something else happens.
     if (m.type === 'message' && m.role === 'assistant' && m.delta) { part += m.content ?? ''; return; }
     flush();
@@ -84,7 +89,7 @@ export function makeLooseReader({ cwd, act, hideJson }) {
     else if (m.type === 'result') { if (typeof m.result === 'string' && m.result.trim()) last = m.result.trim(); if (m.is_error || m.status === 'error') error = m.error?.message ?? m.result ?? 'it reported an error'; }
     else if (m.type === 'error') { error = m.error?.data?.message ?? m.error?.message ?? m.message ?? 'it reported an error'; act({ kind: 'problem', text: clip(error, 600) }); }
   };
-  return { line, text: () => { flush(); return last; }, error: () => error };
+  return { line, text: () => { flush(); return last; }, error: () => error, usage: () => usage };
 }
 
 /** The JSON object inside an answer that may have other words around it. */
@@ -146,7 +151,7 @@ export function makeReader(engine, { cwd, act, committed, hideJson }) {
  * With `tree` it may edit that copy and commit to it; otherwise it can only read.
  * With a schema, `data` holds the parsed JSON answer.
  */
-export async function callAgent(def, { command, author, cwd, prompt, tree, inbox, readable = [], schema, model, effort, env: accountEnv, timeoutMs, workDir, name, act = () => {}, committed = () => {}, signal }) {
+export async function callAgent(def, { command, author, cwd, prompt, tree, inbox, files = [], readable = [], schema, model, effort, env: accountEnv, timeoutMs, workDir, name, act = () => {}, committed = () => {}, signal }) {
   const [file, ...prefix] = command;
   const logFile = path.join(workDir, `${name}.log`);
   const env = { ...(accountEnv ?? agentEnv()) };
@@ -157,12 +162,13 @@ export async function callAgent(def, { command, author, cwd, prompt, tree, inbox
     return schema && !first.ok && !first.limit && /requested format/.test(first.error) ? callOther() : first;
   }
   const read = makeReader(engine, { cwd, act, committed, hideJson: Boolean(schema) });
-  let resetsAt, blocked = false, complaint;
+  let resetsAt, blocked = false, complaint, usage;
   const onLine = (line) => {
     read(line);
-    if (!/rate_limit_event|"error"|turn\.failed/.test(line)) return;
+    if (!/rate_limit_event|"error"|turn\.(failed|completed)/.test(line)) return;
     try {
       const m = JSON.parse(line);
+      if (m.type === 'turn.completed' && m.usage) usage = { input: (usage?.input ?? 0) + (m.usage.input_tokens ?? 0), output: (usage?.output ?? 0) + (m.usage.output_tokens ?? 0), cached: (usage?.cached ?? 0) + (m.usage.cached_input_tokens ?? 0) };
       const limit = m.type === 'rate_limit_event' && m.rate_limit_info;
       if (limit?.status === 'rejected') { blocked = true; resetsAt = limit.resetsAt * 1000; }
       if (m.type === 'turn.failed' || m.type === 'error') complaint = m.error?.message ?? m.message ?? complaint;
@@ -193,6 +199,8 @@ export async function callAgent(def, { command, author, cwd, prompt, tree, inbox
     for (const line of r.stdout.split('\n')) try { const m = JSON.parse(line); if (m.type === 'result') reply = m; } catch { /* not a message */ }
     text = reply?.result ?? '';
     data = reply?.structured_output;
+    const u = reply?.usage;
+    if (u) usage = { input: (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0), output: u.output_tokens ?? 0, cached: u.cache_read_input_tokens ?? 0 };
     if (!reply) error = 'Claude gave no final answer';
     else if (reply.is_error) error = text || 'Claude reported an error';
   } else {
@@ -203,7 +211,7 @@ export async function callAgent(def, { command, author, cwd, prompt, tree, inbox
     fs.mkdirSync(tmp, { recursive: true });
     Object.assign(env, { TEMP: tmp, TMP: tmp, TMPDIR: tmp });
     const args = ['exec', '-C', cwd, '-s', tree ? 'workspace-write' : 'read-only', '--ephemeral', '--skip-git-repo-check',
-      '--ignore-user-config', '-c', 'sandbox_workspace_write.exclude_slash_tmp=true', '--json', '-o', answerFile];
+      '--ignore-user-config', ...files.filter((f) => f.image).map((f) => `--image=${f.path}`), '-c', 'sandbox_workspace_write.exclude_slash_tmp=true', '--json', '-o', answerFile];
     if (process.platform === 'win32') args.push('-c', 'windows.sandbox="unelevated"');
     if (tool) {
       args.push('-c', `mcp_servers.work.command=${JSON.stringify(tool.command)}`, '-c', `mcp_servers.work.args=${JSON.stringify(tool.args)}`,
@@ -227,7 +235,7 @@ export async function callAgent(def, { command, author, cwd, prompt, tree, inbox
   else if (r.code !== 0) error = `exited with code ${r.code}: ${(error ?? r.stderr).trim().slice(-400)}`;
   else if (!error && schema && !data) error = 'the reply did not match the requested format';
   // Used up the plan's allowance: the caller can pause instead of failing.
-  return { ok: !error, error, limit: isLimit(error, r, blocked), resetsAt, text, data, ms: r.ms, logFile };
+  return { ok: !error, error, limit: isLimit(error, r, blocked), resetsAt, text, data, usage, ms: r.ms, logFile };
 
   /** Any other program: started with the words from its settings, and it makes its own commits. */
   async function callOther() {
@@ -236,9 +244,10 @@ export async function callAgent(def, { command, author, cwd, prompt, tree, inbox
     const promptFile = path.join(workDir, `${name}.prompt.md`);
     fs.writeFileSync(promptFile, words);
     const base = (tree ? def.args : def.readArgs ?? def.args) ?? [];
-    const args = [...base, ...(model ? def.modelArgs ?? [] : []), ...(effort ? def.effortArgs ?? [] : [])]
-      .map((a) => a.replaceAll('{promptFile}', promptFile).replaceAll('{model}', model ?? '').replaceAll('{effort}', effort ?? '').replaceAll('{folder}', cwd).replaceAll('{prompt}', () => words));
-    if (tree) {
+    const usesFile = base.some((a) => /\{prompt(File)?\}/.test(a));
+    const raw = [...base, ...(model ? def.modelArgs ?? [] : []), ...(effort ? def.effortArgs ?? [] : [])].map((a) => a.replaceAll('{model}', model ?? '').replaceAll('{effort}', effort ?? ''));
+    const args = raw.map((a) => a.replaceAll('{promptFile}', promptFile).replaceAll('{folder}', cwd).replaceAll('{prompt}', () => words));
+    if (tree && !def.sandbox) {
       const hooks = path.join(workDir, 'hooks');
       fs.mkdirSync(hooks, { recursive: true });
       for (const stage of ['commit-msg', 'post-commit']) fs.writeFileSync(path.join(hooks, stage), `#!/bin/sh\nexec "$ORCH_NODE" "$ORCH_HOOK" ${stage} "$1"\n`, { mode: 0o755 });
@@ -246,10 +255,9 @@ export async function callAgent(def, { command, author, cwd, prompt, tree, inbox
       Object.assign(env, { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.hooksPath', GIT_CONFIG_VALUE_0: slash(hooks), ORCH_NODE: slash(process.execPath), ORCH_HOOK: slash(HOOK), ORCH_INBOX: inbox ?? path.join(workDir, `${name}.inbox`) });
       if (author) Object.assign(env, { GIT_AUTHOR_NAME: author.name, GIT_AUTHOR_EMAIL: author.email, GIT_COMMITTER_NAME: author.name, GIT_COMMITTER_EMAIL: author.email });
     }
-    const usesFile = base.some((a) => /\{prompt(File)?\}/.test(a));
     // It has no way to tell when it commits, so look now and then.
-    const timer = tree && setInterval(committed, 3000);
-    const r = await run(file, [...prefix, ...args], { cwd, env, input: usesFile ? '' : words, timeoutMs, logFile, onLine: reader.line, signal });
+    const timer = tree && !def.sandbox && setInterval(committed, 3000);
+    const r = def.sandbox ? await runInSandbox(def, { args: raw, words, usesFile, cwd, tree, readable, workDir, name, inbox, committed, identity: tree ? await identityEnv(tree.dir, author) : {}, env: Object.fromEntries(Object.keys(def.env ?? {}).map((k) => [k, env[k] ?? ''])), timeoutMs, logFile, onLine: reader.line, signal }) : await run(file, [...prefix, ...args], { cwd, env, input: usesFile ? '' : words, timeoutMs, logFile, onLine: reader.line, signal });
     clearInterval(timer);
     const tail = r.stdout.split('\n').at(-1);
     if (tail) reader.line(tail);
@@ -260,7 +268,7 @@ export async function callAgent(def, { command, author, cwd, prompt, tree, inbox
     else if (r.code !== 0) error = `exited with code ${r.code}: ${(error ?? (r.stderr.trim() || text)).trim().slice(-400)}`;
     else if (!error && schema && !data) error = 'the reply did not match the requested format';
     else if (!error && !text && !tree) error = `${def.name} gave no answer`;
-    return { ok: !error, error, limit: isLimit(error, r), text, data, ms: r.ms, logFile };
+    return { ok: !error, error, limit: isLimit(error, r), text, data, usage: reader.usage(), ms: r.ms, logFile };
   }
 }
 const isLimit = (error, r, blocked = false) => Boolean(error) && !r.stopped && !r.timedOut && (blocked || /(usage|session|weekly|5-hour|rate) limit|hit your .{0,20}limit|out of .{0,20}usage|quota|insufficient balance/i.test(error));

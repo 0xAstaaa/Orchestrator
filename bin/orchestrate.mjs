@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
 import readline from 'node:readline/promises';
 import { spawn } from 'node:child_process';
 import { parseArgs } from 'node:util';
@@ -30,6 +32,9 @@ Terminal options
   --setup "<command>"    run this in each copy first, e.g. "npm ci"
   --review               have each agent check the other's work
   --fix                  repair what the tests and the cross-check find, up to two rounds
+  --compare              every agent does the whole task, and you pick the best result
+  --file <path>          attach a picture or another file; repeat it for more
+  --merge                merge without asking when the tests pass and nothing is open
   --skill <name>         a skill the agents should use; repeat it for more
   --plan-only            show the plan and stop
   --yes                  start without asking about the plan
@@ -58,10 +63,19 @@ const QUESTIONS = { git: 'Do this and continue?', plan: 'Start the agents with t
 
 async function ask(kind, _id, extra) {
   if (kind === 'limit') return askLimit(extra);
+  if (kind === 'pick') return askPick(extra);
   if (!process.stdin.isTTY) { console.log(`${QUESTIONS[kind]} No (there is no keyboard to answer from)`); return false; }
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   rl.on('SIGINT', stop);
   try { return /^y(es)?$/i.test((await rl.question(`\n${QUESTIONS[kind]} [y/N] `)).trim()); } finally { rl.close(); }
+}
+
+async function askPick({ options }) {
+  console.log(`\nWhich version do you want?\n${options.map((id, i) => `  [${i + 1}] ${nameOf(id.replace(/^try-/, ''))}`).join('\n')}`);
+  if (!process.stdin.isTTY) return false;
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  rl.on('SIGINT', stop);
+  try { return options[Number((await rl.question('Number, or Enter for none: ')).trim()) - 1] ?? false; } finally { rl.close(); }
 }
 
 async function askLimit({ agent, resetsAt, others }) {
@@ -87,6 +101,7 @@ function print(e) {
     for (const s of e.plan.subtasks) console.log(`  [${s.agent}] ${s.title}\n     branch: ${s.agent}-${s.id}\n     files: ${s.files.join(', ')}${s.depends_on.length ? `\n     after: ${s.depends_on.join(', ')}` : ''}${s.skills?.length ? `\n     skills: ${s.skills.join(', ')}` : ''}`);
   } else if (e.type === 'lane') console.log(`-- ${e.id}: ${e.state}${e.error ? ` (${e.error})` : ''}`);
   else if (e.type === 'part') console.log(`\n[${e.sub.agent}] ${e.sub.title}`);
+  else if (e.type === 'compare') for (const o of e.options) console.log(`\n${nameOf(o.agent)}: ${o.files.length} files on ${o.branch}${o.passed === undefined ? '' : o.passed ? ', tests passed' : ', tests failed'}\n${indent(o.summary ?? '')}`);
   else if (e.type === 'handover') console.log(`-- ${e.lane}: ${nameOf(e.agent)} continues`);
   else if (e.type === 'pause') console.log(`-- ${e.lane}: paused until ${new Date(e.until).toLocaleString()}`);
   else if (e.type === 'note') console.log(`Note: ${e.text}`);
@@ -108,7 +123,7 @@ async function main() {
   let parsed;
   const s = { type: 'string' }, b = { type: 'boolean' };
   try {
-    parsed = parseArgs({ allowPositionals: true, options: { repo: s, test: s, setup: s, planner: s, agents: s, timeout: s, port: s, ...Object.fromEntries(CONFIG.agents.flatMap((a) => ['model', 'effort', 'account'].map((k) => [`${a.id}-${k}`, s]))), 'no-open': b, review: b, fix: b, skill: { type: 'string', multiple: true }, 'plan-only': b, yes: b, help: { type: 'boolean', short: 'h' } } });
+    parsed = parseArgs({ allowPositionals: true, options: { repo: s, test: s, setup: s, planner: s, agents: s, timeout: s, port: s, ...Object.fromEntries(CONFIG.agents.flatMap((a) => ['model', 'effort', 'account'].map((k) => [`${a.id}-${k}`, s]))), 'no-open': b, review: b, fix: b, compare: b, merge: b, file: { type: 'string', multiple: true }, skill: { type: 'string', multiple: true }, 'plan-only': b, yes: b, help: { type: 'boolean', short: 'h' } } });
   } catch (e) { throw new UserError(e.message); }
   const { values: v, positionals } = parsed;
   if (v.help) { console.log(HELP); return 0; }
@@ -158,11 +173,14 @@ async function main() {
   const unknown = (v.skill ?? []).filter((x) => !known.includes(x.toLowerCase()));
   if (unknown.length) throw new UserError(`There is no skill called ${unknown.join(' or ')}.`);
 
+  const files = (v.file ?? []).map((f) => ({ name: path.basename(f), path: path.resolve(f) }));
+  for (const f of files) if (!fs.existsSync(f.path)) throw new UserError(`There is no file ${f.path}.`);
+
   const runId = newRunId();
   interrupted = () => `Stopped. To delete what this run left:\n  ${cleanCommand(runId)}`;
   const result = await orchestrate({
     runId, task: positionals.join(' '), repo: v.repo ?? process.cwd(), agents: team, author: CONFIG.author, bins: Object.fromEntries(team.map((a) => [a.id, found[a.id].command])), ask, emit: print, planner: v.planner,
-    test: v.test, setup: v.setup, review: v.review, fix: v.fix, skills: { chosen: (v.skill ?? []).map((x) => x.toLowerCase()) }, planOnly: v['plan-only'], yes: v.yes,
+    test: v.test, setup: v.setup, review: v.review, fix: v.fix, compare: v.compare, autoMerge: v.merge, files, skills: { chosen: (v.skill ?? []).map((x) => x.toLowerCase()) }, planOnly: v['plan-only'], yes: v.yes,
     timeoutMs: minutes * 60000, models: Object.fromEntries(ids.map((a) => [a, v[`${a}-model`]])),
     efforts: Object.fromEntries(ids.map((a) => [a, v[`${a}-effort`]])), accounts,
   });

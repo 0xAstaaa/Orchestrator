@@ -1,12 +1,22 @@
 # Orchestrator
 
+[![Tests](https://github.com/0xAstaaa/Orchestrator/actions/workflows/test.yml/badge.svg)](https://github.com/0xAstaaa/Orchestrator/actions/workflows/test.yml)
+
 Give it one coding task. One AI rewrites and splits it, your coding agents work on their parts at the same time while you watch, and you decide whether the result goes into your project.
 
-It works with Claude Code, Codex, DeepSeek, Kimi, OpenCode, Gemini, Qwen Code, and any other agent that runs from the command line. It uses the programs and sign-ins you already have. There is nothing to install besides [Node.js](https://nodejs.org) 22 or newer and [Git](https://git-scm.com).
+It works with Claude Code, Codex, DeepSeek, Kimi, OpenCode, Gemini, Qwen Code, and any other agent that runs from the command line. It uses the programs and sign-ins you already have. ![Three agents working on one task](docs/working.gif)
+
+You need only [Node.js](https://nodejs.org) 22 or newer and [Git](https://git-scm.com), and at least one coding agent.
 
 ## Open it
 
-On Windows, double-click `Orchestrator.cmd`. On any system, run this in the project folder:
+Run it without installing anything:
+
+```
+npx github:0xAstaaa/Orchestrator
+```
+
+Or clone it, then double-click `Orchestrator.cmd` on Windows, or run this in its folder on any system:
 
 ```
 node bin/orchestrate.mjs
@@ -81,11 +91,28 @@ Describe how its program does one task and exits:
 | `about` | What it is good at. The planner reads this when it shares out the work. |
 | `env` | Environment variables for it. `${NAME}` is replaced by the value of that variable. |
 | `skills` | Extra folders with skills, such as `["~/.my-agent/skills"]`. |
+| `sandbox` | `true` runs it in a Docker container. See below. |
 | `color` | Its colour in the app, such as `"#2f9e6e"`. |
 | `preset` | Start from a known agent, for example to have OpenCode twice with different names. |
 | `enabled` | `false` keeps the entry but does not use it. |
 
 A service that offers Claude's interface can run in Claude Code's program: use `"engine": "claude"` with `"key": "${YOUR_KEY}"` and `ANTHROPIC_BASE_URL` in `env`. It gets its own settings folder and never sees your Claude sign-in.
+
+### Run agents in a container
+
+Agents like Kimi, OpenCode, Gemini, Qwen Code and ones you add can run commands with your normal permissions. With `"sandbox": true` they run in a Docker container instead, which sees only a copy of its own part, the skills it uses and the files you attached:
+
+```json
+"opencode": { "sandbox": true }
+```
+
+You need [Docker](https://www.docker.com), and once, in this folder:
+
+```
+docker build -t orchestrator-agents docker
+```
+
+The image has OpenCode, Kimi, Gemini and Qwen Code. For another program, make your own image and name it: `"sandbox": { "image": "my-image" }`. Each agent signs in inside its container, with the **Sign in** button, and keeps that sign-in in a Docker volume of its own. It can still use the internet. Claude's program and Codex do not need this: see [Safety limits](#safety-limits).
 
 ### Models
 
@@ -97,15 +124,33 @@ Claude and Codex can have several accounts, each with its own settings folder. *
 
 When a limit is reached, the task pauses and keeps the work done so far. You can let another agent finish that part, wait for the reset, or stop that part. It does not jump to another account by itself, because OpenAI's terms forbid getting around rate limits.
 
+### Which agent is worth it
+
+The **Agents** page counts, for each agent, how many parts it did, how many failed, how often its work passed the first cross-check, how often you picked its version, and the time and tokens it needs for a part. Each task shows its own numbers under **Time and tokens**. Not every program reports its tokens.
+
 ## What happens in a task
 
-1. You describe the task and choose a folder. Any folder works, even an empty one. You can leave agents out of a task.
+![The plan, which you can change before anything starts](docs/plan.png)
+
+1. You describe the task and choose a folder. Paste, drop or attach pictures and other files that belong to it. Any folder works, even an empty one. You can leave agents out of a task.
 2. The planner reads the project and proposes 1 to 4 parts. You can change any part, give it to another agent, remove parts, or ask for a different plan. Nothing is touched until you accept it.
 3. Each agent works in its own copy of the project, on its own branch named after the agent and its part, such as `kimi-dark-mode`. After each step it makes a described git commit. You see its messages, files, commands and commits live, and can send it a message. It reads the message at its next commit, or right after it finishes.
-4. The parts are combined, then tested and cross-checked by another agent if you asked for that. Problems they find are sent back to be fixed, up to two rounds.
+4. The parts are combined. When two of them changed the same lines, an agent makes one version of both. Then the result is tested and cross-checked by another agent if you asked for that. Problems they find are sent back to be fixed, up to two rounds.
 5. You choose **Merge** or **Keep separate**. The agents' branches stay, so you can look back at each commit. **Delete task** removes them.
 
-Afterwards you can:
+### Compare agents
+
+Turn on **Compare agents** in **Options** to give every agent the whole task. You see their results side by side, with tests, time and tokens, and pick the one to use. The others stay on their own branches.
+
+![Two versions of the same task, side by side](docs/compare.png)
+
+### Line up tasks
+
+While a project is busy, **Add to queue** makes the next task wait. It starts when the one before it is done. For tasks that run on their own, turn on **Start without showing me the plan** and **Merge without asking when everything passes**. The second one needs a test command, and only merges when the tests pass and nothing is left open.
+
+### Afterwards
+
+You can:
 
 - **Plan follow-up:** type what should change or come next. The planner knows what was done before.
 - **Continue** a task that was stopped, failed or cut off. It goes on from its last commit.
@@ -140,7 +185,7 @@ With **Use all my skills where they fit**, the planner picks from all of them fo
 ## Safety limits
 
 - Agents that run in Claude Code's program can edit files in their copy but cannot run commands. Codex can run commands in its own sandbox.
-- **Other programs** (Kimi, OpenCode, Gemini, Qwen Code and ones you add) run without questions and with your normal permissions. They are started in their own copy of the project, but nothing except their own rules keeps them inside it.
+- **Other programs** (Kimi, OpenCode, Gemini, Qwen Code and ones you add) run without questions and with your normal permissions. They are started in their own copy of the project, but nothing except their own rules keeps them inside it, unless you run them [in a container](#run-agents-in-a-container).
 - **Try it** and the test and setup commands also run with your normal permissions, and the tests run code the agents just wrote. Leave them empty if you want to read the changes first.
 - Your git hooks do not run on the commits or merges made here.
 - The app listens only on this computer and refuses requests from other websites.
@@ -167,6 +212,8 @@ node bin/orchestrate.mjs "your task" --agents claude,kimi --review --fix --test 
 | `src/accounts.mjs` | Accounts, usage and models |
 | `src/plan.mjs` | What agents are told, and checks on plans |
 | `src/commit-tool.mjs`, `src/git-hook.mjs` | How agents commit and get your messages |
+| `src/sandbox.mjs`, `docker/` | Agents in containers |
+| `src/queue.mjs`, `src/stats.mjs` | Waiting tasks and attached files, and what each agent achieved |
 | `src/skills.mjs`, `src/github.mjs`, `src/git.mjs` | Skills, GitHub, git |
 | `src/server.mjs`, `web/` | The local server and the page |
 

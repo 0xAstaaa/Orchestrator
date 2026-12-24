@@ -27,7 +27,7 @@ const prompt = fs.readFileSync(0, 'utf8');
 const out = (o) => console.log(JSON.stringify(o));
 const say = (text) => out(kind === 'claude' ? { type: 'assistant', message: { content: [{ type: 'text', text }] } } : { type: 'item.completed', item: { id: 'x', type: 'agent_message', text } });
 const reply = (text, data) => {
-  if (kind === 'claude') out({ type: 'result', is_error: false, result: text, structured_output: data });
+  if (kind === 'claude') out({ type: 'result', is_error: false, result: text, structured_output: data, usage: { input_tokens: 10, cache_read_input_tokens: 90, output_tokens: 5 } });
   else fs.writeFileSync(args[args.indexOf('-o') + 1], data ? JSON.stringify(data) : text);
 };
 function commit(subject, description) {

@@ -28,6 +28,12 @@ async function identity(cwd, author) {
 }
 export const checkIdentity = identity;
 
+/** The same, as environment variables for a program that commits by itself. */
+export async function identityEnv(cwd, author) {
+  const m = (await git(cwd, ...await identity(cwd, author), 'var', 'GIT_AUTHOR_IDENT')).match(/^(.*) <(.*)> \d+ [+-]\d{4}$/);
+  return { GIT_AUTHOR_NAME: m[1], GIT_AUTHOR_EMAIL: m[2], GIT_COMMITTER_NAME: m[1], GIT_COMMITTER_EMAIL: m[2] };
+}
+
 /** A commit message without the credit lines that agents like to add for themselves. */
 export function cleanMessage(message) {
   return String(message).split('\n').filter((l) => !/^\s*co-authored-by:|^\s*(\W*\s*)?(generated|created|made|written) (with|by) .*(claude|codex|gpt|gemini|kimi|deepseek|qwen|opencode|copilot|cursor|\bai\b)/i.test(l)).join('\n').trim();
@@ -101,7 +107,9 @@ export async function commitAll(tree, message, author) {
   try { link = fs.readFileSync(path.join(tree.dir, '.git'), 'utf8'); } catch { /* missing: handled below */ }
   if (link !== tree.link) throw new Error('the agent changed its .git link, so its work was not used');
   await git(tree.dir, 'add', '-A');
-  if ((await tryGit(tree.dir, 'diff', '--cached', '--quiet')).code === 0) return null;
+  // A merge that is being finished is saved even when it changes nothing.
+  const merging = (await tryGit(tree.dir, 'rev-parse', '-q', '--verify', 'MERGE_HEAD')).code === 0;
+  if (!merging && (await tryGit(tree.dir, 'diff', '--cached', '--quiet')).code === 0) return null;
   await git(tree.dir, ...await identity(tree.dir, author), 'commit', '-q', '-m', cleanMessage(message));
   return git(tree.dir, 'rev-parse', 'HEAD');
 }
@@ -117,7 +125,7 @@ export async function merge(cwd, branch, message, author) {
 
 /** Commits after `from`, oldest first. */
 export async function commitsSince(cwd, from) {
-  const out = await git(cwd, 'log', '--reverse', '--format=%H%x1f%s%x1f%b%x1e', `${from}..HEAD`);
+  const out = await git(cwd, 'log', '--first-parent', '--reverse', '--format=%H%x1f%s%x1f%b%x1e', `${from}..HEAD`);
   return out.split('\x1e').map((c) => c.trim()).filter(Boolean).map((c) => { const [hash, subject, body] = c.split('\x1f'); return { hash, subject, body: (body ?? '').trim() }; });
 }
 
@@ -143,4 +151,9 @@ export async function ownCommits(tree, author) {
   const head = commits.at(-1)?.[0];
   if (moved.has(head)) await git(tree.dir, 'update-ref', 'HEAD', moved.get(head));
   return moved;
+}
+
+/** Files that still have the marks git leaves where two versions clash. */
+export function clashMarks(dir, files) {
+  return files.filter((f) => { try { return /^(<{7}|>{7}) /m.test(fs.readFileSync(path.join(dir, f), 'utf8')); } catch { return false; } });
 }

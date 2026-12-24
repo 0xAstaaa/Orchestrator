@@ -47,6 +47,8 @@ function readAgent(id, given) {
   for (const k of ['name', 'command', 'key', 'about', 'color', 'modelsUrl']) if (def[k] !== undefined && typeof def[k] !== 'string') return `"${id}": "${k}" must be text.`;
   if (def.color && !/^#[0-9a-f]{6}$/i.test(def.color)) return `"${id}": "color" must look like "#2f9e6e".`;
   if (def.models !== undefined && !isTexts(def.models) && !isTexts(def.models?.command)) return `"${id}": "models" must be a list of names, or { "command": [...] }.`;
+  if (def.sandbox !== undefined && typeof def.sandbox !== 'boolean' && typeof def.sandbox?.image !== 'string') return `"${id}": "sandbox" must be true, or { "image": "..." }.`;
+  if (def.sandbox && def.engine !== 'command') return `"${id}" cannot use "sandbox". It runs through ${def.engine === 'codex' ? 'Codex, which has a sandbox of its own' : 'Claude\u2019s program, which cannot run commands here'}.`;
   if (!Object.values(def.env).every((v) => typeof v === 'string')) return `"${id}": every value in "env" must be text.`;
   return def;
 }
@@ -109,5 +111,5 @@ export const atHome = (p, userHome = os.homedir()) => p.replace(/^~(?=[\\/]|$)/,
 /** The variable the user still has to set, if any. */
 export const missingKey = (def) => (def.key && !fillIn(def.key) ? def.key.match(/\$\{(\w+)\}/)?.[1] ?? 'the key' : null);
 /** Planning and reading must not change files. Other programs can only promise that with their own read-only setting. */
-export const canPlan = (def) => def.engine !== 'command' || Boolean(def.readArgs);
+export const canPlan = (def) => def.engine !== 'command' || Boolean(def.readArgs) || Boolean(def.sandbox);
 export const canRunCommands = (def) => def.engine !== 'claude';

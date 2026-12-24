@@ -138,7 +138,7 @@ describe('features', { concurrency: 3 }, () => {
     const p = plan({ ...sub('a', 'claude', ['a.txt'], 'ARGS a.txt'), skills: ['house-style', 'unknown'] });
     await x.go(p, { skills: { chosen: ['house-style'] }, userHome: x.home });
     assert.deepEqual(x.of('plan')[0].plan.subtasks[0].skills, ['house-style']);
-    assert.match(x.read('a.txt'), /--settings \{"permissions":\{"allow":\["Read\(\/\/[a-z]\/.*\/skills\/house-style\/\*\*\)"\]\}\}/);
+    assert.match(x.read('a.txt'), /--settings \{"permissions":\{"allow":\["Read\(\/\/.*\/skills\/house-style\/\*\*\)"\]\}\}/);
   });
 });
 

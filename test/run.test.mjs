@@ -12,7 +12,7 @@ describe('running a plan', { concurrency: 4 }, () => {
   });
   it('stops on a conflict, keeps both versions, and can be deleted', async (t) => {
     const x = setup(t);
-    const r = await x.go(plan(sub('a', 'claude', ['a.txt'], 'WRITE base.txt ONE'), sub('b', 'codex', ['b.txt'], 'WRITE base.txt TWO')));
+    const r = await x.go(plan(sub('a', 'claude', ['a.txt'], 'ONCE x1\nWRITE base.txt ONE'), sub('b', 'codex', ['b.txt'], 'ONCE x2\nWRITE base.txt TWO')));
     assert.equal(r.status, 'conflict');
     assert.deepEqual(x.asked, ['plan']);
     assert.equal(x.read('base.txt'), 'base');

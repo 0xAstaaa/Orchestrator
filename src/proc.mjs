@@ -10,7 +10,7 @@ export function killTree(child) {
   try {
     if (isWin) execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
     else process.kill(-child.pid, 'SIGKILL');
-  } catch { /* it already exited */ }
+  } catch { child.kill('SIGKILL'); /* it already exited, or has no group of its own */ }
 }
 
 export function killAll() {

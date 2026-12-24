@@ -12,7 +12,7 @@ async function app(t) {
   const signIns = [], opened = [];
   let a;
   // Registered before setup's own clean-up, so agents are gone before their folder is.
-  t.after(async () => { for (const r of a.active.values()) { r.stop(); await r.finished; } a.server.closeAllConnections(); a.server.close(); });
+  t.after(async () => { a.close(); for (const r of a.active.values()) { r.stop(); await r.finished; } a.server.closeAllConnections(); a.server.close(); });
   const x = setup(t, { git: false });
   const agents = async () => ({ claude: { ok: true, command: bins.claude }, codex: { ok: true, command: bins.codex }, kimi: { ok: false, problem: 'not installed' } });
   a = createApp({ home: x.home, agents, openSignIn: (...args) => signIns.push(args), openCommand: (...args) => opened.push(args), gh: [process.execPath, path.join(import.meta.dirname, 'fake-gh.mjs')], userHome: x.home });
@@ -116,6 +116,27 @@ describe('server', { concurrency: 3 }, () => {
     assert.equal((await a.post(`/api/runs/${id}/delete`)).code, 200);
     assert.deepEqual((await a.get('/api/state')).runs, []);
   });
+  it('queues a task while the project is busy, and starts it afterwards', async (t) => {
+    const a = await app(t);
+    const { id } = await a.start(two);
+    const q = await a.watch(id, isAsk('plan'));
+    const f = await a.post('/api/files', { name: 'a.txt', data: 'aGk=' });
+    assert.equal(f.size, 2);
+    assert.ok((await a.start(two, { queue: true, files: [f.id] })).queued);
+    const second = (await a.start(plan(sub('z', 'codex', ['z.txt'], 'WRITE z.txt Z')), { queue: true })).queued;
+    assert.equal((await a.get('/api/state')).queue.length, 2);
+    assert.equal((await a.post(`/api/queue/${second}/start`)).code, 400);
+    assert.equal((await a.post(`/api/queue/${second}/remove`)).code, 200);
+    await a.post(`/api/runs/${id}/answer`, { ask: q.at(-1).n, yes: false });
+    await a.watch(id, () => false);
+    let runs;
+    for (let i = 0; i < 100 && (runs = (await a.get('/api/state')).runs).length < 2; i++) await new Promise((r) => setTimeout(r, 100));
+    const next = runs.find((r) => r.id !== id);
+    assert.deepEqual((await a.watch(next.id, (e) => e.type === 'run')).at(-1).files, ['a.txt']);
+    assert.deepEqual((await a.get('/api/state')).queue, []);
+    await a.watch(next.id, isAsk('plan'));
+    assert.ok((await a.get('/api/stats')).claude.ms > 0);
+  });
   it('stops a working agent', async (t) => {
     const a = await app(t);
     const { id } = await a.start(plan(sub('a', 'claude', ['a.txt'], 'SAY ready\nSLEEP 60000')));
@@ -139,7 +160,7 @@ describe('server', { concurrency: 3 }, () => {
     const code = await new Promise((r) => http.get(`${a.url}/api/state`, { headers: { Host: 'evil.example' } }, (res) => { res.resume(); r(res.statusCode); }));
     assert.equal(code, 403);
     assert.equal((await fetch(`${a.url}/../package.json`)).status, 404);
-    assert.match((await a.get('/api/folders?path=drives')).folders.map((f) => f.path).join(), /C:/);
+    assert.match((await a.get('/api/folders?path=drives')).folders.map((f) => f.path).join(), process.platform === 'win32' ? /C:/ : /^$/);
   });
 });
 
