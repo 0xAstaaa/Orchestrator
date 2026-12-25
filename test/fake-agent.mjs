@@ -47,6 +47,7 @@ function commit(subject, description) {
     p.stdin.end(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'commit', arguments: { subject, description } } })}\n`);
   });
 }
+if (process.env.FAKE_READS && /^(You plan work|Review another)/.test(prompt)) fs.appendFileSync(process.env.FAKE_READS, `${args.join(' ')}\n`);
 if (prompt.startsWith('You plan work')) {
   const plans = JSON.parse(prompt.slice(prompt.indexOf('The task:\n') + 10));
   if (process.env.FAKE_PROMPTS) fs.appendFileSync(process.env.FAKE_PROMPTS, `${prompt}\n=====\n`);

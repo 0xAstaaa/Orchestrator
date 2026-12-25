@@ -212,6 +212,15 @@ describe('accounts', () => {
     const { id } = await a.start(two, { agents: ['claude'] });
     assert.deepEqual(Object.keys((await a.watch(id, (e) => e.type === 'run')).at(-1).using), ['claude']);
     await a.post(`/api/runs/${id}/stop`);
+    await a.watch(id, () => false);
+    // More permissions count for one task only.
+    const more = await a.start(two, { agents: ['claude'], permissions: { claude: 'full' } });
+    assert.equal((await a.watch(more.id, (e) => e.type === 'run')).at(-1).using.claude.permissions, 'full');
+    await a.post(`/api/runs/${more.id}/stop`);
+    await a.watch(more.id, () => false);
+    assert.equal((await a.get('/api/accounts')).last.permissions, undefined);
+    assert.equal((await a.post('/api/config/permissions', { id: 'claude', level: 'commands' })).code, 200);
+    assert.equal((await state()).agents[0].level, 'commands');
   });
   it('opens sign-in windows with the account folder set', { skip: process.platform !== 'win32' }, async (t) => {
     const x = setup(t, { git: false });

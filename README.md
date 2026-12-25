@@ -91,12 +91,29 @@ Describe how its program does one task and exits:
 | `about` | What it is good at. The planner reads this when it shares out the work. |
 | `env` | Environment variables for it. `${NAME}` is replaced by the value of that variable. |
 | `skills` | Extra folders with skills, such as `["~/.my-agent/skills"]`. |
+| `permissions` | For Claude and Codex: `safe`, `commands` or `full`. See below. |
 | `sandbox` | `true` runs it in a Docker container. See below. |
 | `color` | Its colour in the app, such as `"#2f9e6e"`. |
 | `preset` | Start from a known agent, for example to have OpenCode twice with different names. |
 | `enabled` | `false` keeps the entry but does not use it. |
 
 A service that offers Claude's interface can run in Claude Code's program: use `"engine": "claude"` with `"key": "${YOUR_KEY}"` and `ANTHROPIC_BASE_URL` in `env`. It gets its own settings folder and never sees your Claude sign-in.
+
+### Permissions
+
+The **Agents** page shows what each agent may do with files, commands and the internet, and lets you change it for every new task. To change it for one task only, open the agent's button on the **New task** page. That choice is not remembered, and follow-ups start without it.
+
+| Level | Claude, and services in its program | Codex |
+|---|---|---|
+| **Safe** (standard) | Edits its own copy. No commands, no internet. | Edits its own copy and runs commands in its sandbox. On Windows the sandbox stops most programs from using the internet, but not all. |
+| **Commands and internet** | Runs any command without asking. Commands can reach every file you can. | The same sandbox, with the internet. On Windows that works for npm, Node and Python, but not for curl, git or PowerShell. |
+| **Full access** | Bypasses every permission check. | No sandbox and no checks. |
+
+In the config: `"claude": { "permissions": "full" }`, with `safe`, `commands` or `full`. In the terminal, for one task: `--claude-permissions full`.
+
+Full access means an agent can change or delete anything you can, by mistake or because a file it read told it to. Use it for projects and tasks you trust. Planning and cross-checks can only read, at every level.
+
+Other programs, such as OpenCode and Kimi, follow their own rules and count as full access, unless you run them in a container:
 
 ### Run agents in a container
 
@@ -184,7 +201,7 @@ With **Use all my skills where they fit**, the planner picks from all of them fo
 
 ## Safety limits
 
-- Agents that run in Claude Code's program can edit files in their copy but cannot run commands. Codex can run commands in its own sandbox.
+- With the standard permissions, agents in Claude Code's program can edit files in their copy but cannot run commands, and Codex runs commands in its own sandbox. You can [allow more](#permissions).
 - **Other programs** (Kimi, OpenCode, Gemini, Qwen Code and ones you add) run without questions and with your normal permissions. They are started in their own copy of the project, but nothing except their own rules keeps them inside it, unless you run them [in a container](#run-agents-in-a-container).
 - **Try it** and the test and setup commands also run with your normal permissions, and the tests run code the agents just wrote. Leave them empty if you want to read the changes first.
 - Your git hooks do not run on the commits or merges made here.

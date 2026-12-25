@@ -9,6 +9,7 @@ import { UserError } from '../src/git.mjs';
 import { orchestrate, clean, cleanCommand, newRunId, defaultHome } from '../src/orchestrate.mjs';
 import { openAccounts, EFFORT, MODEL_NAME } from '../src/accounts.mjs';
 import { checkAgents, createApp, listen } from '../src/server.mjs';
+import { levelOf, levelsOf } from '../src/permissions.mjs';
 import { listSkills } from '../src/skills.mjs';
 import { killAll } from '../src/proc.mjs';
 
@@ -41,7 +42,8 @@ Terminal options
   --agents <ids>         which agents take part, e.g. claude,kimi (default: all that are ready)
   --planner <agent>      who makes the plan
   --timeout <minutes>    limit for each agent call (default 20)
-  --<agent>-model <name>, --<agent>-effort <level>, --<agent>-account <name>
+  --<agent>-model <name>, --<agent>-effort <level>, --<agent>-account <name>,
+  --<agent>-permissions <level>   safe, commands or full; for this task only
                          for example --codex-model gpt-6-sol --claude-effort high
 
 Agents are set in this file, which you can edit:
@@ -123,7 +125,7 @@ async function main() {
   let parsed;
   const s = { type: 'string' }, b = { type: 'boolean' };
   try {
-    parsed = parseArgs({ allowPositionals: true, options: { repo: s, test: s, setup: s, planner: s, agents: s, timeout: s, port: s, ...Object.fromEntries(CONFIG.agents.flatMap((a) => ['model', 'effort', 'account'].map((k) => [`${a.id}-${k}`, s]))), 'no-open': b, review: b, fix: b, compare: b, merge: b, file: { type: 'string', multiple: true }, skill: { type: 'string', multiple: true }, 'plan-only': b, yes: b, help: { type: 'boolean', short: 'h' } } });
+    parsed = parseArgs({ allowPositionals: true, options: { repo: s, test: s, setup: s, planner: s, agents: s, timeout: s, port: s, ...Object.fromEntries(CONFIG.agents.flatMap((a) => ['model', 'effort', 'account', 'permissions'].map((k) => [`${a.id}-${k}`, s]))), 'no-open': b, review: b, fix: b, compare: b, merge: b, file: { type: 'string', multiple: true }, skill: { type: 'string', multiple: true }, 'plan-only': b, yes: b, help: { type: 'boolean', short: 'h' } } });
   } catch (e) { throw new UserError(e.message); }
   const { values: v, positionals } = parsed;
   if (v.help) { console.log(HELP); return 0; }
@@ -160,11 +162,17 @@ async function main() {
     for (const a of CONFIG.agents) {
       const f = found[a.id];
       console.log(`${a.name}: ${f.ok ? `ready${f.version ? ` (${f.version})` : ''}` : f.problem}${f.command ? `\n  ${f.command.join(' ')}` : ''}`);
+      const l = levelsOf(a).find((x) => x.id === levelOf(a));
+      console.log(`  Permissions: ${l.name}. Files: ${l.files}. Commands: ${l.commands}. Internet: ${l.internet}.`);
     }
     console.log(`\nConfig: ${CONFIG.file}`);
     return CONFIG.agents.some((a) => found[a.id].ok) ? 0 : 1;
   }
-  const team = CONFIG.agents.filter((a) => (asked ? asked.includes(a.id) : found[a.id].ok));
+  const team = CONFIG.agents.filter((a) => (asked ? asked.includes(a.id) : found[a.id].ok)).map((a) => {
+    const level = v[`${a.id}-permissions`];
+    if (level && !levelsOf(a).some((l) => l.id === level)) throw new UserError(`--${a.id}-permissions must be ${levelsOf(a).map((l) => l.id).join(', ')}.`);
+    return { ...a, permissions: levelOf(a, level) };
+  });
   const problems = team.filter((a) => !found[a.id].ok).map((a) => `${a.name}: ${found[a.id].problem}.`);
   if (problems.length) throw new UserError(problems.join('\n'));
   if (!team.length) throw new UserError('No agent is ready. Run doctor to see what is missing.');

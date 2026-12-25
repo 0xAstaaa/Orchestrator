@@ -6,6 +6,7 @@ import { callAgent } from './agents.mjs';
 import { builtIn, canPlan, canRunCommands } from './config.mjs';
 import { planSchema, REVIEW_SCHEMA, plannerPrompt, workerPrompt, reviewPrompt, resumePrompt, fixPrompt, clashPrompt, comparePlan, messagesText, editedPlan, planProblems, pathsOverlap } from './plan.mjs';
 import { UserError, git, tryGit, inspectFolder, prepareFolder, freeBranch, addWorktree, commitAll, changedFiles, commitsSince, merge, checkIdentity, ownCommits, clashMarks } from './git.mjs';
+import { levelOf } from './permissions.mjs';
 import { killLeftovers, run } from './proc.mjs';
 import { listSkills } from './skills.mjs';
 
@@ -229,7 +230,7 @@ export async function orchestrate(opts) {
     } else {
       emit({ type: 'run', runId, task, root: folder.root, branch: folder.branch, planner, folder: folder.state, test: opts.test ?? '', review: Boolean(opts.review), fix: Boolean(opts.fix), compare, files: files.map((f) => f.name),
         parent: parent && { id: parent.runId, task: parent.task },
-        using: Object.fromEntries(ids.map((a) => [a, { account: accounts[a]?.name, model: models[a], effort: efforts[a] }])) });
+        using: Object.fromEntries(ids.map((a) => [a, { account: accounts[a]?.name, model: models[a], effort: efforts[a], permissions: levelOf(defOf(a)) }])) });
     }
     await checkIdentity(folder.state === 'new' ? os.homedir() : folder.root, author); // before any work is done
     const leaveAsIs = () => finish(resume ? before : 'declined', before === 'kept' ? { branch: info.combined } : {});

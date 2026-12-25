@@ -67,6 +67,10 @@ function toast(message, ok) {
 }
 const attempt = (fn) => async (...args) => { try { return await fn(...args); } catch (e) { toast(e.message); return undefined; } };
 
+/** What a level of permissions means, as three short lines. */
+const levelText = (l) => el('dl', { className: 'level small' }, [['Files', l.files], ['Commands', l.commands], ['Internet', l.internet]].map(([k, v]) => [el('dt', {}, k), el('dd', {}, v)]));
+const levelName = (agent, id) => (agentInfo[agent]?.levels ?? []).find((l) => l.id === id)?.name ?? { safe: 'Safe', commands: 'Commands and internet', full: 'Full access', container: 'In a container' }[id];
+
 /** A question in a dialog. Resolves to true, the typed text, { text, checked } when it has a checkbox, or null when cancelled. */
 function dialog({ title, text, action, value, label, max = 40, check, link }) {
   return new Promise((resolve) => {
@@ -415,16 +419,22 @@ function showForm() {
     picks = {};
     built = [...AGENTS];
     for (const agent of built) {
-      const p = picks[agent] = { on: el('input', { type: 'checkbox', checked: !leftOut.has(agent) }), account: el('select', { id: `${agent}-account` }), model: el('select', { id: `${agent}-model` }), effort: el('select', { id: `${agent}-effort` }), label: el('span', { className: 'clip' }), use: el('p', { className: 'small soft' }) };
+      const p = picks[agent] = { on: el('input', { type: 'checkbox', checked: !leftOut.has(agent) }), account: el('select', { id: `${agent}-account` }), model: el('select', { id: `${agent}-model` }), effort: el('select', { id: `${agent}-effort` }), level: el('select', { id: `${agent}-level` }), means: el('div'), label: el('span', { className: 'clip' }), use: el('p', { className: 'small soft' }) };
       const field = (key, name) => el('div', { className: 'field' }, el('label', { htmlFor: `${agent}-${key}` }, name), p[key]);
       p.draw = () => {
         const text = (s) => s.selectedOptions[0]?.textContent, info = agentInfo[agent], off = !p.on.checked || info?.ok === false && !info.checking;
-        p.label.replaceChildren(el('b', {}, NAMES[agent]), off ? (p.on.checked ? ' not ready' : ' off') : ` ${p.model.value ? text(p.model) : 'default'}${p.effort.value ? `, ${text(p.effort).toLowerCase()}` : ''}`);
+        p.label.replaceChildren(el('b', {}, NAMES[agent]), off ? (p.on.checked ? ' not ready' : ' off') : ` ${p.model.value ? text(p.model) : 'default'}${p.effort.value ? `, ${text(p.effort).toLowerCase()}` : ''}`, !off && p.level.value && !['safe', 'container'].includes(p.level.value) ? el('span', { className: p.level.value === 'full' || agent !== 'codex' ? 'risky' : '' }, `, ${text(p.level).toLowerCase()}`) : '');
+        const l = info?.levels?.find((x) => x.id === p.level.value);
+        p.means.replaceChildren(...(l ? [levelText(l)] : []));
         p.box.classList.toggle('off', off);
         const a = book?.accounts.find((x) => x.id === p.account.value);
         p.use.textContent = info?.problem ? `${info.problem[0].toUpperCase()}${info.problem.slice(1)}.` : a ? `${a.name}: ${useText(a).toLowerCase()}` : '';
       };
-      p.box = pick(p.label, `${NAMES[agent]} settings`, '', el('label', { className: 'check' }, p.on, el('span', {}, `Use ${NAMES[agent]} in this task`)), field('account', 'Account'), p.use, field('model', 'Model'), field('effort', 'Thinking effort'), el('a', { className: 'small', href: '#accounts' }, 'Manage agents')).box;
+      p.box = pick(p.label, `${NAMES[agent]} settings`, '', el('label', { className: 'check' }, p.on, el('span', {}, `Use ${NAMES[agent]} in this task`)), field('account', 'Account'), p.use, field('model', 'Model'), field('effort', 'Thinking effort'), field('level', 'Permissions in this task'), p.means, el('a', { className: 'small', href: '#accounts' }, 'Manage agents')).box;
+      // Every task starts from the agent's own setting. More than that is never remembered.
+      p.level.append(...(agentInfo[agent]?.levels ?? []).map((l) => el('option', { value: l.id }, l.name)));
+      p.level.value = p.own = agentInfo[agent]?.level;
+      p.level.disabled = p.level.options.length < 2;
       p.box.classList.add(tone(agent));
       p.on.addEventListener('change', () => { if (p.on.checked) leftOut.delete(agent); else leftOut.add(agent); localStorage.setItem('left out', JSON.stringify([...leftOut])); p.draw(); });
       p.model.addEventListener('focus', () => { p.before = p.model.value; });
@@ -439,7 +449,7 @@ function showForm() {
         drawEffort(agent);
         p.draw();
       });
-      for (const s of [p.account, p.effort]) s.addEventListener('change', p.draw);
+      for (const s of [p.account, p.effort, p.level]) s.addEventListener('change', p.draw);
     }
     agentBox.replaceChildren(...built.map((a) => picks[a].box));
     const plans = AGENTS.filter((a) => agentInfo[a].canPlan), old = planner.value;
@@ -464,7 +474,7 @@ function showForm() {
   const drawPicks = () => {
     if (!book) return;
     drawGo();
-    if (built.join() !== AGENTS.join()) { const chosen = built.length > 0; buildPicks(); if (chosen) first = true; }
+    if (built.join() !== AGENTS.join() || built.some((a) => picks[a].own !== agentInfo[a].level)) { const chosen = built.length > 0; buildPicks(); if (chosen) first = true; }
     for (const agent of built) {
       const p = picks[agent];
       fill(p.account, book.accounts.filter((a) => a.agent === agent).map((a) => [a.id, a.name]), lastAccount(agent)?.id);
@@ -522,7 +532,7 @@ function showForm() {
     go.disabled = true;
     go.textContent = 'Starting';
     try {
-      const { id, queued } = await api('/api/runs', { queue: true, files: files.ids(), compare: compare.checked, autoMerge: autoMerge.checked, task: task.value, folder: folder.value, agreed, test: test.value, setup: setup.value, review: review.checked, fix: fix.checked, auto: auto.checked, skills: [...chosenSkills], autoSkills: autoSkills.checked, agents: built.filter((a) => picks[a].on.checked && agentInfo[a]?.ok !== false), planner: planner.value, accounts: read('account'), models: read('model'), efforts: read('effort') });
+      const { id, queued } = await api('/api/runs', { queue: true, files: files.ids(), compare: compare.checked, autoMerge: autoMerge.checked, task: task.value, folder: folder.value, agreed, test: test.value, setup: setup.value, review: review.checked, fix: fix.checked, auto: auto.checked, skills: [...chosenSkills], autoSkills: autoSkills.checked, agents: built.filter((a) => picks[a].on.checked && agentInfo[a]?.ok !== false), planner: planner.value, accounts: read('account'), models: read('model'), efforts: read('effort'), permissions: read('level') });
       sessionStorage.removeItem('draft');
       if (queued) { await refresh(); route(); toast('Added to the queue. It starts when the task before it is done.', true); return; }
       location.hash = `run/${id}`;
@@ -573,6 +583,21 @@ function showAccounts() {
   const rename = async (a) => { const name = await dialog({ title: `Rename ${a.name}`, label: 'Name', value: a.name, action: 'Rename' }); if (name) change(`/api/accounts/${a.id}/rename`, { name }); };
   const remove = async (a) => { if (await dialog({ title: `Remove ${a.name}?`, text: 'This signs it out here and takes it off this list. The account itself is not affected.', action: 'Remove account' })) change(`/api/accounts/${a.id}/remove`, {}); };
 
+  /** What an agent may do from now on, written to the config. */
+  const allowed = (agent) => {
+    const info = agentInfo[agent], now = info?.choices?.find((l) => l.id === info.level);
+    if (!now) return null;
+    const select = el('select', { id: `${agent}-allowed`, onchange: attempt(async () => {
+      const to = info.choices.find((l) => l.id === select.value);
+      const sure = !['full', 'commands'].includes(to.id) || await dialog({ title: `Give ${NAMES[agent]} ${to.name.toLowerCase()} from now on?`, text: `Files: ${to.files}.\nCommands: ${to.commands}.\nInternet: ${to.internet}.\n\nThis applies to every new task. For a single task, choose it on the New task page instead.`, action: `Give ${to.name.toLowerCase()}` });
+      if (!sure) { select.value = now.id; return; }
+      await api('/api/config/permissions', { id: agent, level: to.id });
+      await look();
+      await loadBook();
+    }) }, info.choices.map((l) => el('option', { value: l.id }, l.name)));
+    select.value = now.id;
+    return el('div', { className: 'allowed' }, el('div', { className: 'field' }, el('label', { htmlFor: select.id }, 'Permissions'), select), levelText(now));
+  };
   const card = (a) => {
     const s = a.status;
     return el('article', { className: 'account' },
@@ -588,7 +613,7 @@ function showAccounts() {
     shown = now;
     wrong.replaceChildren(...state.problems.map((p) => el('p', {}, icon('problem'), el('span', { className: 'wrap' }, p))));
     const record = (a) => { const s = stats[a]; return s?.parts ? el('p', { className: 'small soft' }, [plural(s.parts, 'part'), s.failed && `${s.failed} failed`, s.checked && `${Math.round((s.clean / s.checked) * 100)}% passed the first cross-check`, s.tried && `picked ${s.picked} of ${plural(s.tried, 'time')}`, s.ms > 0 && `${duration(s.ms / s.parts)} per part`, s.input + s.output > 0 && `${tokens((s.input + s.output) / s.parts)} tokens per part`].filter(Boolean).join(', ')) : null; };
-    books.replaceChildren(...AGENTS.map((agent) => el('section', { className: `book ${tone(agent)}` }, el('header', {}, el('div', {}, el('h2', {}, NAMES[agent]), el('p', { className: 'small soft' }, [agentInfo[agent]?.version && `Version ${agentInfo[agent].version}`, book.models[agent]?.length && plural(book.models[agent].length, 'model')].filter(Boolean).join(', ')), record(agent)), agentInfo[agent]?.hasAccounts && el('button', { type: 'button', className: 'button', onclick: () => add(agent) }, icon('plus'), 'Add account')), book.accounts.filter((a) => a.agent === agent).map(card))));
+    books.replaceChildren(...AGENTS.map((agent) => el('section', { className: `book ${tone(agent)}` }, el('header', {}, el('div', {}, el('h2', {}, NAMES[agent]), el('p', { className: 'small soft' }, [agentInfo[agent]?.version && `Version ${agentInfo[agent].version}`, book.models[agent]?.length && plural(book.models[agent].length, 'model')].filter(Boolean).join(', ')), record(agent)), agentInfo[agent]?.hasAccounts && el('button', { type: 'button', className: 'button', onclick: () => add(agent) }, icon('plus'), 'Add account')), allowed(agent), book.accounts.filter((a) => a.agent === agent).map(card))));
   };
   let stats = {};
   api('/api/stats').then((s) => { stats = s; shown = ''; draw(); }).catch(() => {});
@@ -923,7 +948,7 @@ function showRun(id) {
         merged: `Merged into ${e.branch}`, kept: `Not merged. The combined work is on the branch ${e.branch}`, declined: 'Cancelled. Your project was not changed',
         interrupted: 'Interrupted because Orchestrator was closed. Commits made so far are on the agents\u2019 branches', stopped: 'Stopped. Commits made so far are on the agents\u2019 branches',
       }[stage] ?? STATUS[stage];
-      const using = Object.keys(run.using ?? {}).map((a) => { const u = run.using[a]; const bits = [u?.account !== 'Main account' && u?.account, u?.model, u?.effort && `${u.effort} effort`].filter(Boolean); return bits.length ? `${NAMES[a]}: ${bits.join(', ')}` : ''; }).filter(Boolean);
+      const using = Object.keys(run.using ?? {}).map((a) => { const u = run.using[a]; const bits = [u?.account !== 'Main account' && u?.account, u?.model, u?.effort && `${u.effort} effort`, ['commands', 'full'].includes(u?.permissions) && levelName(a, u.permissions).toLowerCase()].filter(Boolean); return bits.length ? `${NAMES[a]}: ${bits.join(', ')}` : ''; }).filter(Boolean);
       status.replaceChildren(...[run.parent && el('a', { href: `#run/${run.parent.id}`, title: run.parent.task }, 'Follow-up to an earlier task'), run.parent && '. ', `${text}.`, e.error && ` ${e.error}`, run.root && ` ${run.root}`, using.length && `. ${using.join('. ')}`].filter(Boolean));
       status.className = `status small ${['failed', 'conflict'].includes(stage) ? 'bad' : 'soft'}`;
       stop.hidden = over;
@@ -1054,6 +1079,8 @@ function showRun(id) {
     all.forEach((b) => { b.disabled = true; });
     try { await api(`/api/runs/${id}/answer`, { ask: e.n, ...(typeof body === 'function' ? body() : body) }); } catch (err) { all.forEach((b) => { b.disabled = false; }); throw err; }
   });
+  /** Says who can reach more than its own copy, before anything starts. */
+  const wide = () => { const who = Object.entries(run.using ?? {}).filter(([a, u]) => u.permissions === 'full' || (u.permissions === 'commands' && a !== 'codex')).map(([a]) => NAMES[a]); return who.length ? `${who.join(' and ')} can run commands outside ${who.length > 1 ? 'their' : 'its'} copy of the project. ` : ''; };
   function drawAsk() {
     const e = [...questions.values()][0];
     document.title = `${e ? 'Needs you: ' : ''}${(run.task ?? 'Task').slice(0, 60)}, Orchestrator`;
@@ -1061,7 +1088,7 @@ function showRun(id) {
     const yes = { yes: true }, no = { yes: false }, unsaved = e.state === 'unsaved';
     const [text, detail, ...buttons] = {
       git: () => [unsaved ? 'Commit your unsaved changes first?' : 'Set up git in this folder?', unsaved ? `${plural(e.count, 'file')}: ${e.changes?.join(', ')}` : 'The agents need it to work on separate branches. Your files stay as they are.', [unsaved ? 'Commit and continue' : 'Set up git', yes], ['Cancel', no]],
-      plan: () => ['Start the agents with this plan?', 'You can still change the parts above. Your project stays as it is until you merge.', ['Start agents', planBody], ['Cancel', no]],
+      plan: () => ['Start the agents with this plan?', `${wide()}You can still change the parts above. ${wide() ? '' : 'Your project stays as it is until you merge.'}`, ['Start agents', planBody], ['Cancel', no]],
       merge: () => [`Merge this into ${e.branch}?`, 'The agents\u2019 branches stay, so you can look back at each commit.', [`Merge into ${e.branch}`, yes], ['Keep separate', no]],
       pick: () => ['Which version do you want?', 'The other versions stay on their own branches.', ...e.options.map((o) => [`Use ${NAMES[compared?.options.find((x) => x.id === o)?.agent] || o}\u2019s`, { pick: o }]), ['Stop here', no]],
       limit: () => [`${NAMES[e.agent]} has reached its usage limit`, `${e.account ? `Account: ${e.account}. ` : ''}${e.resetsAt ? `It resets ${resetText(e.resetsAt)}. ` : ''}Work done so far is safe. Waiting only works while Orchestrator stays open.`,

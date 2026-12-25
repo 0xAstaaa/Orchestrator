@@ -3,11 +3,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { loginStatus } from './agents.mjs';
-import { PRESETS, addPreset, canPlan, readConfig } from './config.mjs';
+import { PRESETS, addPreset, canPlan, readConfig, setPermissions } from './config.mjs';
 import { openAccounts, checkAccount, hasAccounts, openWindow, openTerminal, openFile, EFFORT, MODEL_NAME } from './accounts.mjs';
 import { findAgent, locate } from './find.mjs';
 import { UserError, inspectFolder, tryGit } from './git.mjs';
 import { findGh, githubState, openPullRequest, pushProject } from './github.mjs';
+import { levelOf, levelsOf } from './permissions.mjs';
 import { editedPlan, planProblems } from './plan.mjs';
 import { openQueue, openUploads } from './queue.mjs';
 import { sandboxLogin, sandboxState } from './sandbox.mjs';
@@ -113,6 +114,8 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
   const cleanOptions = (b) => ({
     accounts: pick(b.accounts, (x, id) => (accounts.list().some((k) => k.id === id && k.agent === x) ? id : `${x}-main`)),
     models: pick(b.models, (x, m) => { if (text(m) && !MODEL_NAME.test(text(m))) throw new UserError(`"${text(m)}" is not a model name.`); return text(m); }),
+    // Only what differs from the agent's own setting, so a later change there counts.
+    permissions: pick(b.permissions, (x, l) => (levelsOf(defOf(x)).some((v) => v.id === l) ? l : undefined)),
     efforts: pick(b.efforts, (_, e) => (EFFORT.test(e ?? '') ? e : undefined)),
     // Runs from before agents could be chosen used Claude and Codex, the only ones they have settings for.
     agents: Array.isArray(b.agents) ? b.agents.map(String).filter((x) => defOf(x)) : b.accounts ? Object.keys(b.accounts).filter((x) => defOf(x)) : undefined,
@@ -136,11 +139,12 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     if (b.parent !== undefined) {
       const before = summary(String(b.parent));
       if (!['merged', 'kept'].includes(before.status)) throw new UserError('Finish this task first.');
-      return launch({ id: newRunId(), task, folder: before.root, options: { ...cleanOptions(optionsOf(before.id)), compare: false }, parent: before.id, agreed: b.agreed, files: attached });
+      return launch({ id: newRunId(), task, folder: before.root, // Extra permissions were given for one task, so a follow-up starts without them.
+        options: { ...cleanOptions(optionsOf(before.id)), compare: false, permissions: {} }, parent: before.id, agreed: b.agreed, files: attached });
     }
     if (!String(b.folder ?? '').trim()) throw new UserError('Choose a project folder first.');
     const options = cleanOptions(b);
-    const { planner: _p, test: _t, setup: _s, compare: _c, ...last } = options;
+    const { planner: _p, test: _t, setup: _s, compare: _c, permissions: _l, ...last } = options;
     const { root } = await inspectFolder(String(b.folder).trim());
     if (b.queue === true && [...active.values()].some((r) => r.root === root)) {
       accounts.remember(last);
@@ -170,7 +174,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     const { author } = readConfig(home);
     let a = known();
     if (!a || (options.agents ?? defs().map((d) => d.id)).some((x) => !a[x]?.ok)) a = await refreshAgents();
-    const team = defs().filter((d) => (options.agents ? options.agents.includes(d.id) : a[d.id].ok));
+    const team = defs().filter((d) => (options.agents ? options.agents.includes(d.id) : a[d.id].ok)).map((d) => ({ ...d, permissions: levelOf(d, options.permissions?.[d.id]) }));
     if (!team.length) throw new UserError(options.agents ? 'Choose at least one agent.' : 'No agent is ready. Open Agents to see what is missing.');
     const missing = team.filter((d) => !a[d.id].command);
     if (missing.length) throw new UserError(`${missing.map((d) => `${d.name}: ${a[d.id].problem}.`).join(' ')} Leave it out of this task, or install it.`);
@@ -294,7 +298,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
         if (a && Date.now() - lastLook > 15000 && defs().some((d) => !a[d.id]?.ok)) { lastLook = Date.now(); refreshAgents().catch((e) => console.error(e)); } // perhaps the user has fixed it since
         const runs = listRuns(), { problems } = readConfig(home);
         return {
-          agents: defs().map((d) => ({ id: d.id, name: d.name, color: d.color, canPlan: canPlan(d), hasAccounts: hasAccounts(d), ok: Boolean(a?.[d.id]?.ok), version: a?.[d.id]?.version, problem: a ? a[d.id]?.problem : undefined, checking: !a })),
+          agents: defs().map((d) => ({ id: d.id, name: d.name, color: d.color, canPlan: canPlan(d), hasAccounts: hasAccounts(d), level: levelOf(d), levels: levelsOf(d), choices: levelsOf(d, true), ok: Boolean(a?.[d.id]?.ok), version: a?.[d.id]?.version, problem: a ? a[d.id]?.problem : undefined, checking: !a })),
           queue: queue.list().map((q) => ({ id: q.id, task: q.task, root: q.root, problem: q.problem })),
           problems, runs, projects: [...new Set(runs.map((r) => r.root))].slice(0, 6),
         };
@@ -330,6 +334,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     if (req.method === 'POST' && area === 'config') {
       const body = await readBody(req);
       if (id === 'open') { openConfig(readConfig(home).file); return {}; }
+      if (id === 'permissions') { setPermissions(home, String(body.id), body.level); return {}; }
       if (id === 'add') { addPreset(home, String(body.id)); return {}; }
       return null;
     }

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { UserError } from './git.mjs';
+import { LEVELS, levelOf } from './permissions.mjs';
 
 /**
  * Agents that work with just their name in the config. Every setting here can also be written in the config,
@@ -47,6 +48,8 @@ function readAgent(id, given) {
   for (const k of ['name', 'command', 'key', 'about', 'color', 'modelsUrl']) if (def[k] !== undefined && typeof def[k] !== 'string') return `"${id}": "${k}" must be text.`;
   if (def.color && !/^#[0-9a-f]{6}$/i.test(def.color)) return `"${id}": "color" must look like "#2f9e6e".`;
   if (def.models !== undefined && !isTexts(def.models) && !isTexts(def.models?.command)) return `"${id}": "models" must be a list of names, or { "command": [...] }.`;
+  if (def.permissions !== undefined && !LEVELS.includes(def.permissions)) return `"${id}": "permissions" must be ${LEVELS.map((l) => `"${l}"`).join(', ')}.`;
+  if (def.permissions && def.engine === 'command') return `"${id}" cannot use "permissions". Its own "args" decide what it may do, or "sandbox": true runs it in a container.`;
   if (def.sandbox !== undefined && typeof def.sandbox !== 'boolean' && typeof def.sandbox?.image !== 'string') return `"${id}": "sandbox" must be true, or { "image": "..." }.`;
   if (def.sandbox && def.engine !== 'command') return `"${id}" cannot use "sandbox". It runs through ${def.engine === 'codex' ? 'Codex, which has a sandbox of its own' : 'Claude\u2019s program, which cannot run commands here'}.`;
   if (!Object.values(def.env).every((v) => typeof v === 'string')) return `"${id}": every value in "env" must be text.`;
@@ -96,12 +99,30 @@ export function readConfig(home) {
 /** Write a known agent into the config, as the user would by hand. */
 export function addPreset(home, id) {
   if (!Object.hasOwn(PRESETS, id)) throw new UserError('That agent is not known. Add it in the config file.');
+  changeAgent(home, id, (a) => { delete a.enabled; });
+}
+
+/** Change one agent's entry in the config file, and leave the rest as the user wrote it. */
+function changeAgent(home, id, change) {
   const { file } = readConfig(home);
   let raw;
   try { raw = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '')); } catch { throw new UserError('Fix the config file first. It cannot be read.'); }
   raw.agents = { ...raw.agents ?? DEFAULT.agents, [id]: { ...raw.agents?.[id] } };
-  delete raw.agents[id].enabled;
+  change(raw.agents[id]);
   fs.writeFileSync(file, `${JSON.stringify(raw, null, 2)}\n`);
+}
+
+/** Set what an agent may do from now on. For other programs that is whether they run in a container. */
+export function setPermissions(home, id, level) {
+  const def = readConfig(home).agents.find((a) => a.id === id);
+  if (!def) throw new UserError('That agent is not in the config.');
+  if (def.engine === 'command') {
+    if (!['container', 'full'].includes(level)) throw new UserError('That is not a permission this agent has.');
+    changeAgent(home, id, (a) => { if (level === 'full') delete a.sandbox; else a.sandbox ||= true; });
+  } else {
+    if (!LEVELS.includes(level)) throw new UserError('That is not a permission this agent has.');
+    changeAgent(home, id, (a) => { if (level === 'safe') delete a.permissions; else a.permissions = level; });
+  }
 }
 
 export const builtIn = () => ['claude', 'codex'].map((id) => readAgent(id, {}));
@@ -112,4 +133,4 @@ export const atHome = (p, userHome = os.homedir()) => p.replace(/^~(?=[\\/]|$)/,
 export const missingKey = (def) => (def.key && !fillIn(def.key) ? def.key.match(/\$\{(\w+)\}/)?.[1] ?? 'the key' : null);
 /** Planning and reading must not change files. Other programs can only promise that with their own read-only setting. */
 export const canPlan = (def) => def.engine !== 'command' || Boolean(def.readArgs) || Boolean(def.sandbox);
-export const canRunCommands = (def) => def.engine !== 'claude';
+export const canRunCommands = (def) => def.engine !== 'claude' || levelOf(def) !== 'safe';

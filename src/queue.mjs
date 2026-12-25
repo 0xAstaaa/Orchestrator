@@ -10,7 +10,12 @@ export function openQueue(home) {
   const save = (items) => { fs.mkdirSync(home, { recursive: true }); fs.writeFileSync(file, JSON.stringify(items, null, 2)); };
   return {
     list,
-    add(item) { const x = { id: crypto.randomBytes(4).toString('hex'), created: Date.now(), ...item }; save([...list(), x]); return x; },
+    add(item) {
+      // Two tasks can come in the same moment, and still have an order.
+      const created = Math.max(Date.now(), (list().at(-1)?.created ?? 0) + 1), x = { id: crypto.randomBytes(4).toString('hex'), created, ...item };
+      save([...list(), x]);
+      return x;
+    },
     /** Take a task out, to start it or to drop it. */
     take(id) {
       const x = list().find((i) => i.id === id);

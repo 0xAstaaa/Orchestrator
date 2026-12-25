@@ -64,13 +64,13 @@ export function compareVersions(a, b) {
   return 0;
 }
 
-/** The newest working copy of an agent's program, or null. Test versions are used only when there is nothing else. */
+/** The newest working copy of an agent's program, or null. Editors ship test versions, so one only gives way to the finished release of the same number. */
 export async function findAgent(def) {
   const found = (await Promise.all(locate(def).map(async (command) => {
     const r = await run(command[0], [...command.slice(1), '--version'], { timeoutMs: 15000 });
     const m = (r.stdout + r.stderr).match(/(\d+\.\d+\.\d+)(-[\w.]+)?/);
     return r.code === 0 && (m || def.engine === 'command') ? { command, version: m?.[1] ?? '', test: Boolean(m?.[2]) } : null;
   }))).filter(Boolean);
-  const best = found.sort((a, b) => a.test - b.test || compareVersions(b.version, a.version))[0];
+  const best = found.sort((a, b) => compareVersions(b.version, a.version) || a.test - b.test)[0];
   return best ? { command: best.command, version: best.version } : null;
 }

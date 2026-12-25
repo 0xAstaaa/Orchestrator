@@ -3,6 +3,7 @@ import path from 'node:path';
 import { run } from './proc.mjs';
 import { missingKey } from './config.mjs';
 import { identityEnv } from './git.mjs';
+import { claudeAllowed, claudeWords, codexWords, levelOf } from './permissions.mjs';
 import { runInSandbox } from './sandbox.mjs';
 
 const HOOK = path.join(import.meta.dirname, 'git-hook.mjs');
@@ -155,7 +156,7 @@ export async function callAgent(def, { command, author, cwd, prompt, tree, inbox
   const [file, ...prefix] = command;
   const logFile = path.join(workDir, `${name}.log`);
   const env = { ...(accountEnv ?? agentEnv()) };
-  const { engine } = def;
+  const { engine } = def, level = levelOf(def);
   if (engine === 'command') {
     const first = await callOther();
     // Some programs stop early when something is refused. An unusable answer gets one more try.
@@ -183,12 +184,11 @@ export async function callAgent(def, { command, author, cwd, prompt, tree, inbox
   let r, text = '', data, error;
 
   if (engine === 'claude') {
-    // No shell access: Claude has no operating-system sandbox on Windows.
+    // Normally no shell access: Claude has no operating-system sandbox on Windows.
     const args = ['-p', '--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--strict-mcp-config',
       '--setting-sources', 'user', '--permission-prompts', 'none',
-      '--permission-mode', tree ? 'acceptEdits' : 'default',
-      '--tools', tree ? 'Read,Glob,Grep,Edit,Write' : 'Read,Glob,Grep'];
-    if (tool) args.push('--mcp-config', JSON.stringify({ mcpServers: { work: tool } }), '--allowedTools', 'mcp__work__commit');
+      ...(tree ? claudeWords(level) : ['--permission-mode', 'default', '--tools', 'Read,Glob,Grep'])];
+    if (tool) args.push('--mcp-config', JSON.stringify({ mcpServers: { work: tool } }), '--allowedTools', 'mcp__work__commit', ...claudeAllowed(level));
     // Skills live outside the project: reading them is allowed, changing them is not.
     if (readable.length) args.push('--settings', JSON.stringify({ permissions: { allow: readable.map((d) => `Read(/${path.resolve(d).replace(/^([A-Za-z]):/, (_, l) => `/${l.toLowerCase()}`).replaceAll('\\', '/')}/**)`) } }));
     if (schema) args.push('--json-schema', JSON.stringify(schema));
@@ -209,8 +209,9 @@ export async function callAgent(def, { command, author, cwd, prompt, tree, inbox
     // Codex may write to its temp folder, so give it a private one instead of the real one.
     const tmp = path.join(workDir, `${name}.tmp`);
     fs.mkdirSync(tmp, { recursive: true });
-    Object.assign(env, { TEMP: tmp, TMP: tmp, TMPDIR: tmp });
-    const args = ['exec', '-C', cwd, '-s', tree ? 'workspace-write' : 'read-only', '--ephemeral', '--skip-git-repo-check',
+    // npm needs a cache it may write to.
+    Object.assign(env, { TEMP: tmp, TMP: tmp, TMPDIR: tmp, npm_config_cache: path.join(tmp, 'npm') });
+    const args = ['exec', '-C', cwd, ...(tree ? codexWords(level) : ['-s', 'read-only']), '--ephemeral', '--skip-git-repo-check',
       '--ignore-user-config', ...files.filter((f) => f.image).map((f) => `--image=${f.path}`), '-c', 'sandbox_workspace_write.exclude_slash_tmp=true', '--json', '-o', answerFile];
     if (process.platform === 'win32') args.push('-c', 'windows.sandbox="unelevated"');
     if (tool) {

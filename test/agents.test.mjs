@@ -5,7 +5,8 @@ import http from 'node:http';
 import path from 'node:path';
 import { checkAccount, openAccounts, readModelList } from '../src/accounts.mjs';
 import { jsonIn, makeLooseReader } from '../src/agents.mjs';
-import { addPreset, readConfig } from '../src/config.mjs';
+import { addPreset, readConfig, setPermissions } from '../src/config.mjs';
+import { levelOf } from '../src/permissions.mjs';
 import { findAgent, startable } from '../src/find.mjs';
 import { cleanMessage } from '../src/git.mjs';
 import { listSkills } from '../src/skills.mjs';
@@ -128,4 +129,49 @@ it('reads the output of different programs', () => {
 it('keeps ordinary words in commit messages', () => {
   assert.equal(cleanMessage('Add x\n\n\u{1F916} Generated with [Claude Code](https://x)\n\nCo-Authored-By: Claude <a@b>'), 'Add x');
   assert.equal(cleanMessage('Add AI search\n\nWritten by hand. Reports are generated with Excel.'), 'Add AI search\n\nWritten by hand. Reports are generated with Excel.');
+});
+
+it('gives each agent only the permissions it was set to', async (t) => {
+  const x = setup(t), p = plan(sub('a', 'claude', ['a.txt'], 'ARGS a.txt'), sub('b', 'codex', ['b.txt'], 'ARGS b.txt'));
+  const go = async (claude, codex) => {
+    write(x, { agents: { claude: claude ? { permissions: claude } : {}, codex: codex ? { permissions: codex } : {} } });
+    const { agents, problems } = readConfig(x.home);
+    assert.deepEqual(problems, []);
+    const r = await x.go(p, { agents, review: true });
+    assert.equal(r.status, 'merged', r.error);
+    return [x.read('a.txt'), x.read('b.txt')];
+  };
+  const [safeA, safeB] = await go();
+  assert.match(safeA, /--permission-mode acceptEdits --tools Read,Glob,Grep,Edit,Write --/);
+  assert.match(safeB, /-s workspace-write/);
+  assert.doesNotMatch(safeA + safeB, /Bash|skip-permissions|network_access|bypass/);
+  const [moreA, fullB] = await go('commands', 'full');
+  assert.match(moreA, /Edit,Write,Bash,WebFetch,WebSearch.*--allowedTools mcp__work__commit Bash WebFetch WebSearch/);
+  assert.match(fullB, /--dangerously-bypass-approvals-and-sandbox/);
+  assert.doesNotMatch(fullB, / -s /);
+  const [fullA, moreB] = await go('full', 'commands');
+  assert.match(fullA, /--dangerously-skip-permissions --tools default/);
+  assert.match(moreB, /-s workspace-write -c sandbox_workspace_write\.network_access=true/);
+  assert.deepEqual(x.of('run').at(-1).using.claude.permissions, 'full');
+  // Reading is all a planner or a cross-check may do, whatever the level.
+  const reads = path.join(x.home, 'reads'), env = { ...process.env, FAKE_READS: reads };
+  write(x, { agents: { claude: { permissions: 'full' }, codex: { permissions: 'full' } } });
+  await x.go(p, { agents: readConfig(x.home).agents, review: true, accounts: { claude: { env }, codex: { env } } });
+  const lines = fs.readFileSync(reads, 'utf8').trim().split('\n');
+  assert.equal(lines.length, 3);
+  for (const l of lines) { assert.match(l, /--tools Read,Glob,Grep |-s read-only/); assert.doesNotMatch(l, /Bash|bypass|skip-permissions/); }
+});
+it('keeps a level in the config, and refuses ones an agent cannot have', (t) => {
+  const x = setup(t, { git: false });
+  write(x, { agents: { claude: {}, kimi: {}, codex: { permissions: 'all' }, opencode: { permissions: 'full' } }, extra: 1 });
+  assert.match(readConfig(x.home).problems.join('\n'), /"permissions" must be[\s\S]*Its own "args" decide/);
+  setPermissions(x.home, 'claude', 'full');
+  setPermissions(x.home, 'kimi', 'container');
+  const { agents } = readConfig(x.home);
+  assert.deepEqual(agents.map((a) => levelOf(a)), ['full', 'container']);
+  assert.equal(levelOf(agents[0], 'safe'), 'safe');
+  assert.equal(levelOf(agents[1], 'full'), 'container');
+  setPermissions(x.home, 'claude', 'safe');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(x.home, 'config.json'), 'utf8')).agents.claude.permissions, undefined);
+  assert.throws(() => setPermissions(x.home, 'kimi', 'commands'), /not a permission/);
 });

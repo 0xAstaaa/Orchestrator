@@ -1,4 +1,6 @@
 
+import { levelOf } from './permissions.mjs';
+
 const MAX_SUBTASKS = 4;
 const str = { type: 'string' };
 const list = { type: 'array', items: str };
@@ -20,7 +22,11 @@ export const REVIEW_SCHEMA = object({
 });
 
 /** `offered` are the skills the planner may give to parts; `before` tells what earlier tasks did; `change` is the user's wish for a new plan. */
-const abilities = (a) => (a.engine === 'claude' ? 'reads and edits files, but cannot run commands' : a.engine === 'codex' ? 'reads and edits files, and can run commands in a sandbox without network access' : 'reads and edits files, and can run commands');
+const abilities = (a) => {
+  const level = levelOf(a);
+  if (level === 'safe') return a.engine === 'claude' ? 'reads and edits files, but cannot run commands' : 'reads and edits files, and can run commands in a sandbox without network access';
+  return 'reads and edits files, runs commands, and can use the internet, for example to install packages';
+};
 
 export function plannerPrompt(task, { agents, problems, offered = [], wanted = [], before, change, files = [] } = {}) {
   return `You plan work for ${agents.length === 1 ? 'a coding agent' : `${agents.length} coding agents`}. Read the project in the current directory, rewrite the task clearly, and split it.
@@ -35,7 +41,7 @@ Rules:
 - If a subtask needs another's result, list that id in depends_on. It then starts from a copy that contains the result.
 - The agents cannot see each other or this conversation. Each prompt must stand alone: goal, files, exact names and signatures of anything shared, and what done looks like.
 - "id" names the subtask in 2 to 5 lowercase words joined by dashes, e.g. "dark-mode-toggle". It becomes the git branch name. "files" lists every file or folder the subtask may create or change, relative to the project root.
-- Agents cannot install packages. Each saves its own work as git commits, one per step, so end each prompt with the small steps it should be done in.
+- ${agents.every((a) => levelOf(a) === 'safe') ? 'Agents cannot install packages. ' : ''}Each agent saves its own work as git commits, one per step, so end each prompt with the small steps it should be done in.
 - "run_command" is one command that starts the finished project on the user's ${process.platform === 'win32' ? 'Windows ' : ''}computer from the project root, so they can try it. Use "" if there is nothing to start.
 - ${offered.length ? `"skills" lists the ids of the skills that would clearly help that subtask, or nothing. The agent reads them itself, so do not repeat what they say.${wanted.length ? ` The user asked for ${wanted.join(', ')}: give each one to every subtask it fits.` : ''} The skills:
 ${offered.map((s) => `  - ${s.id}: ${s.description.slice(0, 160)}`).join('\n')}` : '"skills" is always an empty list.'}
