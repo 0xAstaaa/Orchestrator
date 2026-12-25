@@ -140,7 +140,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
       const before = summary(String(b.parent));
       if (!['merged', 'kept'].includes(before.status)) throw new UserError('Finish this task first.');
       return launch({ id: newRunId(), task, folder: before.root, // Extra permissions were given for one task, so a follow-up starts without them.
-        options: { ...cleanOptions(optionsOf(before.id)), compare: false, permissions: {} }, parent: before.id, agreed: b.agreed, files: attached });
+        options: { ...withModels(optionsOf(before.id), b.models), compare: false, permissions: {} }, parent: before.id, agreed: b.agreed, files: attached });
     }
     if (!String(b.folder ?? '').trim()) throw new UserError('Choose a project folder first.');
     const options = cleanOptions(b);
@@ -162,10 +162,12 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     const next = queue.list().find((q) => q.root === root && !q.problem);
     if (next && !closing) startQueued(queue.take(next.id)).catch((e) => { if (!(e instanceof UserError)) console.error(e); });
   }
-  async function resume(id) {
+  /** Earlier choices, with the models the user has picked anew. */
+  const withModels = (o, models) => cleanOptions({ ...o, models: { ...o.models, ...models } });
+  async function resume(id, models) {
     const r = readRun(id, home);
     if (active.has(id) || !nextStep(r, summary(id).status)) throw new UserError('This task cannot be continued.');
-    return launch({ id, task: r.task, folder: r.root, options: cleanOptions(r.options), resume: true });
+    return launch({ id, task: r.task, folder: r.root, options: withModels(r.options, models), resume: true });
   }
 
   async function launch({ id, task, folder: input, options, parent, agreed, files = [], resume: again = false }) {
@@ -182,6 +184,12 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     const signedIn = await Promise.all(team.map((d) => loginStatus(d, a[d.id].command, chosen[d.id].env)));
     const out = team.filter((_, i) => !signedIn[i]);
     if (out.length) throw new UserError(`${out.map((d) => (d.key ? `${d.name} has no key yet.` : `The ${d.name} account "${chosen[d.id].name}" is not signed in.`)).join(' ')} Open Agents to fix this, or leave it out of this task.`);
+    free(folder.root);
+    for (const d of team.filter((x) => x.settings && !options.models[x.id])) {
+      if (!checked.get(chosen[d.id].id)?.status) await checkOne(chosen[d.id].id);
+      const { noModel } = checked.get(chosen[d.id].id)?.status ?? {};
+      if (noModel) throw new UserError(`${d.name} is set to the model ${noModel}, which is not available. Open ${d.name} next to the task and choose another model, or leave it out of this task.`);
+    }
     free(folder.root);
     const stopper = new AbortController();
     const run = { root: folder.root, parent, accounts: team.map((d) => chosen[d.id].id), team: team.map((d) => d.id), answers: new Map(), listeners: new Set(), control: {} };
@@ -376,7 +384,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
         await clean(id, home);
         return {};
       }
-      if (action === 'continue') return resume(id);
+      if (action === 'continue') return resume(id, body.models);
       if (action === 'try') return tryOut(id, body.command);
       if (action === 'github') return sendToGithub(id, body);
       if (!run) throw new UserError('This task is no longer running.');
@@ -393,7 +401,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
           reply = { plan: body.plan };
         }
         run.answers.delete(body.ask);
-        answer.resolve(reply ?? (answer.kind === 'pick' ? String(body.pick ?? '') || false : answer.kind === 'limit' && (['other', 'wait'].includes(body.choice) || typeof body.to === 'string') ? (body.to ? { to: body.to } : body.choice) : body.yes === true));
+        answer.resolve(reply ?? (answer.kind === 'pick' ? String(body.pick ?? '') || false : answer.kind === 'limit' && (['other', 'wait'].includes(body.choice) || typeof body.to === 'string') || answer.kind === 'unfinished' && (body.choice === 'again' || typeof body.to === 'string') ? (body.to ? { to: body.to } : body.choice) : body.yes === true));
         return {};
       }
     }

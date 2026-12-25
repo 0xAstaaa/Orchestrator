@@ -195,18 +195,25 @@ export async function checkAccount(def, command, env, cwd) {
   if (missing) return { signedIn: false, needsKey: true, problem: `Set the environment variable ${missing} to your ${def.name} key, then start Orchestrator again.` };
   const fixed = Array.isArray(def.models) ? def.models.map((id) => ({ id, name: id })) : null;
   if (def.key || def.engine === 'command') {
-    let models = fixed ?? [], problem;
+    let models = fixed ?? [], problem, noModel;
     try {
       if (def.modelsUrl && !fixed) models = await listFrom(def.modelsUrl, def.key && fillIn(def.key));
       else if (def.models?.command) {
         const r = await run(command[0], [...command.slice(1), ...def.models.command], { env, cwd, timeoutMs: 30000 });
         if (r.code === 0) models = readModelList(r.stdout);
+        if (def.settings && models.length) {
+          // The program's own settings can name a model that is no longer there. Then it would only fail later.
+          const s = await run(command[0], [...command.slice(1), ...def.settings], { env, cwd, timeoutMs: 30000 });
+          let own;
+          try { own = JSON.parse(s.stdout).model; } catch { /* not told */ }
+          if (own && !models.some((m) => m.id === own)) { noModel = own; problem = `It is set to the model ${own}, which is not available. Choose another one when you start a task.`; }
+        }
       }
     } catch (e) {
       if (e instanceof UserError) return { signedIn: false, needsKey: true, problem: e.message };
       problem = `The list of models could not be read: ${e.message}`;
     }
-    return { signedIn: true, windows: [], models, problem };
+    return { signedIn: true, windows: [], models, problem, noModel };
   }
   if (def.engine === 'claude') {
     const [file, ...prefix] = command;

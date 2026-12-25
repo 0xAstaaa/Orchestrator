@@ -17,14 +17,15 @@ export function killAll() {
   for (const child of live) killTree(child);
 }
 
-/** Run a program to completion. Never rejects: failures are in the returned object. */
-export function run(file, args, { cwd, env, input, timeoutMs, logFile, shell = false, onLine, signal } = {}) {
+/** Run a program to completion. `idleMs` ends one that has printed nothing for that long. Never rejects: failures are in the returned object. */
+export function run(file, args, { cwd, env, input, timeoutMs, idleMs, logFile, shell = false, onLine, signal } = {}) {
   return new Promise((resolve) => {
     const started = Date.now();
     if (signal?.aborted) return resolve({ code: -1, stdout: '', stderr: 'stopped', timedOut: false, stopped: true, ms: 0 });
     const out = [], err = [];
-    let timedOut = false, settled = false, timer;
-    const child = spawn(file, args, { cwd, env, shell, windowsHide: true, detached: !isWin });
+    let timedOut = false, idle = false, settled = false, timer, quiet;
+    // Some programs trust PWD more than the folder they are started in, and it would still name ours.
+    const child = spawn(file, args, { cwd, env: cwd ? { ...env ?? process.env, PWD: cwd } : env, shell, windowsHide: true, detached: !isWin });
     live.add(child);
     const abort = () => killTree(child);
     signal?.addEventListener('abort', abort);
@@ -32,24 +33,28 @@ export function run(file, args, { cwd, env, input, timeoutMs, logFile, shell = f
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      clearTimeout(quiet);
       signal?.removeEventListener('abort', abort);
       live.delete(child);
       const stdout = Buffer.concat(out).toString('utf8');
       const stderr = Buffer.concat(err).toString('utf8') + (error ? `\n${error.message}` : '');
       if (logFile) fs.writeFileSync(logFile, `exit: ${code}${timedOut ? ' (timed out)' : ''}\n\n--- stdout\n${stdout}\n--- stderr\n${stderr}\n`);
-      resolve({ code, stdout, stderr, timedOut, stopped: Boolean(signal?.aborted), ms: Date.now() - started });
+      resolve({ code, stdout, stderr, timedOut, idle, stopped: Boolean(signal?.aborted), ms: Date.now() - started });
     };
     if (timeoutMs) timer = setTimeout(() => { timedOut = true; killTree(child); }, timeoutMs);
+    const alive = () => { if (!idleMs) return; clearTimeout(quiet); quiet = setTimeout(() => { timedOut = idle = true; killTree(child); }, idleMs); };
+    alive();
     const decoder = new StringDecoder('utf8');
     let rest = '';
     child.stdout.on('data', (d) => {
+      alive();
       out.push(d);
       if (!onLine) return;
       const lines = (rest + decoder.write(d)).split('\n');
       rest = lines.pop();
       lines.forEach(onLine);
     });
-    child.stderr.on('data', (d) => err.push(d));
+    child.stderr.on('data', (d) => { alive(); err.push(d); });
     child.on('error', (e) => finish(-1, e));
     child.on('close', (code) => finish(code));
     child.stdin.on('error', () => { /* the program exited before reading its input */ });

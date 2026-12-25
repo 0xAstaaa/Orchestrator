@@ -234,6 +234,15 @@ describe('accounts', () => {
   });
 });
 
+it('says refused steps in plain words, and leaves ordinary misses out', () => {
+  const acts = [], read = makeReader('claude', { cwd: process.cwd(), act: (a) => acts.push([a.kind, a.text]), committed() {} });
+  const back = (content) => read(JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'x', is_error: true, content }] } }));
+  back('Permission for this tool use was denied. It requires approval. What required approval: Claude requested permissions to read from C:\\Program Files, but you haven\'t granted it yet.');
+  back('Path does not exist: C:\\x\\.git\\packed-refs. Note: your current working directory is C:\\x.');
+  back('Something broke');
+  read(JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'y', name: 'Grep', input: { pattern: '.', path: 'src' } }] } }));
+  assert.deepEqual(acts, [['problem', 'Not allowed here: read from C:\\Program Files. It goes on without it.'], ['problem', 'Something broke'], ['search', '. in src']]);
+});
 describe('reading agent output', () => {
   const read = (agent, ...msgs) => { const acts = []; let commits = 0; const r = makeReader(agent, { cwd: process.cwd(), act: (a) => acts.push(a), committed: () => commits++ }); msgs.forEach((m) => r(typeof m === 'string' ? m : JSON.stringify(m))); return { acts, commits }; };
   it('unwraps PowerShell', () => {

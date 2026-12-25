@@ -60,7 +60,11 @@ if (prompt.startsWith('You plan work')) {
   reply('finished');
 }
 async function obey(text) {
-  for (const [, cmd, rest] of text.matchAll(/^(?:- )?(WRITE|COMMIT|SLEEP|FAIL|NEEDS|SAY|LIMIT|ARGS|WAIT|ONCE) ?(.*)$/gm)) {
+  for (const [, cmd, rest] of text.matchAll(/^(?:- )?(WRITE|COMMIT|SLEEP|FAIL|NEEDS|SAY|LIMIT|ARGS|WAIT|ONCE|CRASH) ?(.*)$/gm)) {
+    if (cmd === 'CRASH') { // the first so many times, counted in a file
+      const [f, times] = rest.split(' '), n = fs.existsSync(f) ? Number(fs.readFileSync(f, 'utf8')) : 0;
+      if (n < Number(times)) { fs.writeFileSync(f, String(n + 1)); console.error('told to fail'); process.exit(3); }
+    }
     if (cmd === 'FAIL') { console.error('told to fail'); process.exit(3); }
     if (cmd === 'ARGS') fs.writeFileSync(rest, args.join(' '));
     if (cmd === 'LIMIT' && rest === kind) { // the plan's allowance ran out

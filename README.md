@@ -89,6 +89,7 @@ Describe how its program does one task and exits:
 | `modelArgs`, `effortArgs` | Added when you choose a model or thinking effort. `{model}` and `{effort}` are replaced. |
 | `models` | A list of names, or `{ "command": [...] }` for the words that make the program print them. |
 | `modelsUrl` | An address that lists the models of a service, instead of `models`. |
+| `settings` | The words that make the program print its settings as JSON, so a missing `model` is noticed before a task starts. |
 | `login` | The words that start its sign-in, for the **Sign in** button. |
 | `about` | What it is good at. The planner reads this when it shares out the work. |
 | `env` | Environment variables for it. `${NAME}` is replaced by the value of that variable. |
@@ -154,7 +155,7 @@ The **Agents** page counts, for each agent, how many parts it did, how many fail
 1. You describe the task and choose a folder. Paste, drop or attach pictures and other files that belong to it. Any folder works, even an empty one. You can leave agents out of a task.
 2. The planner reads the project and proposes 1 to 4 parts. You can change any part, give it to another agent, remove parts, or ask for a different plan. Nothing is touched until you accept it.
 3. Each agent works in its own copy of the project, on its own branch named after the agent and its part, such as `kimi-dark-mode`. After each step it makes a described git commit. You see its messages, files, commands and commits live, and can send it a message. It reads the message at its next commit, or right after it finishes.
-4. The parts are combined. When two of them changed the same lines, an agent makes one version of both. Then the result is tested and cross-checked by another agent if you asked for that. Problems they find are sent back to be fixed, up to two rounds.
+4. The parts are combined. When two of them changed the same lines, an agent makes one version of both. If a part stops early, it is started again once from its last commit. If that fails too, you choose: continue it, let another agent finish it, or go on without it. Then the result is tested and cross-checked by another agent if you asked for that. Problems they find are sent back to be fixed, up to two rounds.
 5. You choose **Merge** or **Keep separate**. The agents' branches stay, so you can look back at each commit. **Delete task** removes them.
 
 ### Compare agents
@@ -173,6 +174,7 @@ You can:
 
 - **Plan follow-up:** type what should change or come next. The planner knows what was done before.
 - **Continue** a task that was stopped, failed or cut off. It goes on from its last commit.
+- **Finish the rest** of a merged task when some parts did not finish. Follow-ups also start with that unfinished work.
 - **Merge now:** merge work you kept separate earlier.
 - **Try it:** run the result in its own window, before or after merging.
 - **Send to GitHub:** send a merged project, or open a pull request for work you kept separate. New repositories are private unless you tick the box. This needs the [GitHub CLI](https://cli.github.com), and nothing is sent until you confirm.

@@ -100,6 +100,12 @@ export async function addWorktree(root, dir, branch, from) {
   return { dir, branch, base: await git(dir, 'rev-parse', 'HEAD'), link };
 }
 
+/** Open a branch again whose copy was removed. */
+export async function reopenWorktree(root, dir, branch) {
+  await git(root, 'worktree', 'add', '-q', '--force', dir, branch);
+  return { dir, branch, link: fs.readFileSync(path.join(dir, '.git'), 'utf8') };
+}
+
 /** Commit everything in an agent's copy. Returns the new commit, or null if nothing changed. */
 export async function commitAll(tree, message, author) {
   // A replaced .git link could point git at settings that run programs.

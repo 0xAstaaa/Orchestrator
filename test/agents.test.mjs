@@ -118,6 +118,19 @@ describe('config', () => {
   });
 });
 
+it('notices that a program is set to a model it does not have', async (t) => {
+  const x = setup(t, { git: false }), def = { id: 'm', engine: 'command', models: { command: ['models'] }, settings: ['settings'], env: {} };
+  const look = (model) => checkAccount(def, [process.execPath, cli], { ...process.env, FAKE_MODEL: model }, x.home.replace(/home$/, ''));
+  assert.deepEqual((await look('fake/large')).noModel, undefined);
+  const s = await look('ollama/gone:4B');
+  assert.equal(s.noModel, 'ollama/gone:4B');
+  assert.match(s.problem, /not available/);
+});
+it('reports the cause of a failure, not what followed from it', () => {
+  const r = makeLooseReader({ cwd: '.', act() {} });
+  for (const message of ['Model not found: x.', 'Unexpected server error.']) r.line(JSON.stringify({ type: 'error', error: { data: { message } } }));
+  assert.equal(r.error(), 'Model not found: x.');
+});
 it('reads the output of different programs', () => {
   const read = (...lines) => { const acts = []; const r = makeLooseReader({ cwd: process.cwd(), act: (a) => acts.push([a.kind, a.text, a.state].filter(Boolean).join(' ')) }); lines.forEach((l) => r.line(typeof l === 'string' ? l : JSON.stringify(l))); return [r.text(), ...acts]; };
   assert.deepEqual(read({ type: 'message', role: 'assistant', content: 'He', delta: true }, { type: 'message', role: 'assistant', content: 'llo', delta: true }, { type: 'tool_use', tool_id: '1', tool_name: 'run_shell_command', parameters: { command: 'ls' } }, { type: 'tool_result', tool_id: '1', output: 'x', status: 'success' }, { type: 'result', status: 'success' }), ['Hello', 'say Hello', 'command ls running', 'command ls done']);

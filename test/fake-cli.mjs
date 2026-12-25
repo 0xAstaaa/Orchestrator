@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 const args = process.argv.slice(2);
 if (args[0] === '--version') { console.log('fake 1.2.3'); process.exit(0); }
+if (args[0] === 'settings') { console.log(JSON.stringify({ model: process.env.FAKE_MODEL })); process.exit(0); }
 if (args[0] === 'models') { console.log(JSON.stringify({ models: { 'fake/large': { display_name: 'Fake Large' }, 'fake/small': {} } })); process.exit(0); }
 const out = (o) => console.log(JSON.stringify(o));
 const git = (...a) => { const r = spawnSync('git', a, { encoding: 'utf8' }); if (r.status) throw new Error(r.stderr); return r.stdout + r.stderr; }; // hooks print to stderr

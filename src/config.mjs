@@ -21,7 +21,7 @@ export const PRESETS = {
     env: { ANTHROPIC_BASE_URL: 'https://api.moonshot.ai/anthropic', ANTHROPIC_MODEL: 'kimi-k3[1m]', ANTHROPIC_DEFAULT_OPUS_MODEL: 'kimi-k3[1m]', ANTHROPIC_DEFAULT_SONNET_MODEL: 'kimi-k3[1m]', ANTHROPIC_DEFAULT_HAIKU_MODEL: 'kimi-k3[1m]', ANTHROPIC_DEFAULT_FABLE_MODEL: 'kimi-k3[1m]', CLAUDE_CODE_SUBAGENT_MODEL: 'kimi-k3[1m]', CLAUDE_CODE_AUTO_COMPACT_WINDOW: '1000000' },
   },
   kimi: { name: 'Kimi', command: 'kimi', args: ['-p', '--stdin', '--output-format', 'stream-json'], modelArgs: ['-m', '{model}'], models: { command: ['provider', 'list', '--json'] }, login: ['login'] },
-  opencode: { name: 'OpenCode', command: 'opencode', args: ['run', 'Follow the instructions in the attached file.', '--file', '{promptFile}', '--auto', '--format', 'json'], readArgs: ['run', 'Follow the instructions in the attached file.', '--file', '{promptFile}', '--agent', 'plan', '--format', 'json'], modelArgs: ['--model', '{model}'], models: { command: ['models'] }, login: ['auth', 'login'] },
+  opencode: { name: 'OpenCode', command: 'opencode', args: ['run', 'Follow the instructions in the attached file.', '--file', '{promptFile}', '--dir', '{folder}', '--auto', '--format', 'json'], readArgs: ['run', 'Follow the instructions in the attached file.', '--file', '{promptFile}', '--dir', '{folder}', '--agent', 'plan', '--format', 'json'], modelArgs: ['--model', '{model}'], models: { command: ['models'] }, settings: ['debug', 'config'], login: ['auth', 'login'] },
   gemini: { name: 'Gemini', command: 'gemini', args: ['--approval-mode', 'yolo', '--skip-trust', '--output-format', 'stream-json'], readArgs: ['--approval-mode', 'plan', '--skip-trust', '--output-format', 'stream-json'], modelArgs: ['-m', '{model}'] },
   qwen: { name: 'Qwen Code', command: 'qwen', args: ['--approval-mode', 'yolo', '--output-format', 'stream-json'], readArgs: ['--approval-mode', 'plan', '--output-format', 'stream-json'], modelArgs: ['-m', '{model}'] },
 };
@@ -44,7 +44,7 @@ function readAgent(id, given) {
     def.command ??= id;
     if (!isTexts(def.args)) return `"${id}" is not an agent Orchestrator knows, so it needs "args": the words that make "${def.command}" do one task and exit.`;
   }
-  for (const k of ['args', 'readArgs', 'modelArgs', 'effortArgs', 'login', 'skills']) if (def[k] !== undefined && !isTexts(def[k])) return `"${id}": "${k}" must be a list of words, such as ["-m", "{model}"].`;
+  for (const k of ['args', 'readArgs', 'modelArgs', 'effortArgs', 'login', 'skills', 'settings']) if (def[k] !== undefined && !isTexts(def[k])) return `"${id}": "${k}" must be a list of words, such as ["-m", "{model}"].`;
   for (const k of ['name', 'command', 'key', 'about', 'color', 'modelsUrl']) if (def[k] !== undefined && typeof def[k] !== 'string') return `"${id}": "${k}" must be text.`;
   if (def.color && !/^#[0-9a-f]{6}$/i.test(def.color)) return `"${id}": "color" must look like "#2f9e6e".`;
   if (def.models !== undefined && !isTexts(def.models) && !isTexts(def.models?.command)) return `"${id}": "models" must be a list of names, or { "command": [...] }.`;

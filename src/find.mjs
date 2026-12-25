@@ -58,6 +58,13 @@ export function locate(def) {
     .map(startable).filter(Boolean);
 }
 
+/** Which common tools this computer has, so a planner knows without looking for them. */
+export function toolsHere(names = ['docker', 'node', 'npm', 'pnpm', 'python', 'cargo', 'go', 'java', 'dotnet', 'make']) {
+  const dirs = [...new Set([...places(), ...(process.env.ProgramFiles ? [path.join(process.env.ProgramFiles, 'Docker', 'Docker', 'resources', 'bin')] : [])])];
+  const has = (name) => dirs.some((d) => (isWin ? ['.exe', '.cmd', '.bat'] : ['']).some((x) => fs.existsSync(path.join(d, name + x))));
+  return { have: names.filter(has), miss: names.filter((x) => !has(x)) };
+}
+
 export function compareVersions(a, b) {
   const x = a.split('.').map(Number), y = b.split('.').map(Number);
   for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) - (y[i] ?? 0);

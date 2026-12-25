@@ -41,7 +41,7 @@ Terminal options
   --yes                  start without asking about the plan
   --agents <ids>         which agents take part, e.g. claude,kimi (default: all that are ready)
   --planner <agent>      who makes the plan
-  --timeout <minutes>    limit for each agent call (default 20)
+  --timeout <minutes>    stop an agent that gives no sign of life for this long (default 25)
   --<agent>-model <name>, --<agent>-effort <level>, --<agent>-account <name>,
   --<agent>-permissions <level>   safe, commands or full; for this task only
                          for example --codex-model gpt-6-sol --claude-effort high
@@ -66,6 +66,7 @@ const QUESTIONS = { git: 'Do this and continue?', plan: 'Start the agents with t
 async function ask(kind, _id, extra) {
   if (kind === 'limit') return askLimit(extra);
   if (kind === 'pick') return askPick(extra);
+  if (kind === 'unfinished') return askUnfinished(extra);
   if (!process.stdin.isTTY) { console.log(`${QUESTIONS[kind]} No (there is no keyboard to answer from)`); return false; }
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   rl.on('SIGINT', stop);
@@ -78,6 +79,17 @@ async function askPick({ options }) {
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   rl.on('SIGINT', stop);
   try { return options[Number((await rl.question('Number, or Enter for none: ')).trim()) - 1] ?? false; } finally { rl.close(); }
+}
+
+async function askUnfinished({ title, error, others, waiting }) {
+  console.log(`\n"${title}" is not finished: ${error}.${waiting.length ? ` Waiting for it: ${waiting.join(', ')}.` : ''}`);
+  if (!process.stdin.isTTY) return false;
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  rl.on('SIGINT', stop);
+  try {
+    const a = (await rl.question(`[c] continue this part, ${others.length ? `[o] let ${nameOf(others[0])} finish it, ` : ''}[N] go on without it: `)).trim().toLowerCase();
+    return a === 'c' ? 'again' : a === 'o' && others.length ? { to: others[0] } : false;
+  } finally { rl.close(); }
 }
 
 async function askLimit({ agent, resetsAt, others }) {
@@ -143,7 +155,7 @@ async function main() {
   for (const p of CONFIG.problems) console.error(`Config: ${p}`);
   const ids = CONFIG.agents.map((a) => a.id), asked = v.agents?.split(',').map((x) => x.trim()).filter(Boolean);
   for (const x of [...asked ?? [], ...(v.planner ? [v.planner] : [])]) if (!ids.includes(x)) throw new UserError(`There is no agent called ${x}. The config has ${ids.join(', ')}.`);
-  const minutes = Number(v.timeout ?? 20);
+  const minutes = Number(v.timeout ?? 25);
   if (!(minutes > 0)) throw new UserError('--timeout must be a number of minutes.');
 
   const book = openAccounts(defaultHome());
@@ -189,7 +201,7 @@ async function main() {
   const result = await orchestrate({
     runId, task: positionals.join(' '), repo: v.repo ?? process.cwd(), agents: team, author: CONFIG.author, bins: Object.fromEntries(team.map((a) => [a.id, found[a.id].command])), ask, emit: print, planner: v.planner,
     test: v.test, setup: v.setup, review: v.review, fix: v.fix, compare: v.compare, autoMerge: v.merge, files, skills: { chosen: (v.skill ?? []).map((x) => x.toLowerCase()) }, planOnly: v['plan-only'], yes: v.yes,
-    timeoutMs: minutes * 60000, models: Object.fromEntries(ids.map((a) => [a, v[`${a}-model`]])),
+    idleMs: minutes * 60000, models: Object.fromEntries(ids.map((a) => [a, v[`${a}-model`]])),
     efforts: Object.fromEntries(ids.map((a) => [a, v[`${a}-effort`]])), accounts,
   });
   console.log(`\nTo delete this run and its branches:\n  ${cleanCommand(runId)}`);

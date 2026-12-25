@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { readConfig } from '../src/config.mjs';
 import { nextStep, readRun } from '../src/orchestrate.mjs';
+import { run } from '../src/proc.mjs';
 import { openQueue, openUploads } from '../src/queue.mjs';
 import { addStats, readStats } from '../src/stats.mjs';
 import { bins, setup, sub, plan, two } from './helpers.mjs';
@@ -91,6 +92,71 @@ describe('more features', { concurrency: 3 }, () => {
   });
 });
 
+describe('parts that stop early', { concurrency: 3 }, () => {
+  const answers = (x, a) => async (kind, _, e) => { x.asked.push(kind); return kind in a ? a[kind](e) : true; };
+  it('continues once by itself, from the last commit', async (t) => {
+    const x = setup(t);
+    const r = await x.go(plan(sub('a', 'claude', ['.'], 'WRITE a.txt A\nCOMMIT First | One.\nCRASH ../count 1\nWRITE b.txt B')));
+    assert.equal(r.status, 'merged', r.error);
+    assert.deepEqual(x.asked, ['plan', 'merge']);
+    assert.ok(x.has('a.txt') && x.has('b.txt'));
+    assert.ok(x.of('act').some((e) => /Starting again from its last commit/.test(e.text)));
+    assert.equal(x.of('commit').filter((c) => c.subject === 'First').length, 1);
+  });
+  it('asks before going on, and then still starts what waited for it', async (t) => {
+    const x = setup(t);
+    const p = plan(sub('a', 'claude', ['.'], 'WRITE a.txt A\nCOMMIT First | One.\nCRASH ../count 2\nWRITE b.txt B'), sub('c', 'codex', ['c.txt'], 'NEEDS b.txt\nWRITE c.txt C', ['a']));
+    const r = await x.go(p, { ask: answers(x, { unfinished: (e) => { assert.deepEqual([e.waiting, e.others], [['do c'], ['codex']]); return { to: 'codex' }; } }) });
+    assert.equal(r.status, 'merged', r.error);
+    assert.deepEqual(x.asked, ['plan', 'unfinished', 'merge']);
+    assert.equal(r.results[0].agent, 'codex');
+    assert.ok(x.has('c.txt'));
+  });
+  it('can finish the rest of a task that was already merged', async (t) => {
+    const x = setup(t), o = { options: {}, ask: answers(x, { unfinished: () => false }) };
+    const p = plan(sub('s', 'codex', ['s.txt'], 'WRITE s.txt S'), sub('a', 'claude', ['a.txt', 'b.txt'], 'WRITE a.txt A\nCOMMIT First | One.\nCRASH ../count 2\nWRITE b.txt B'), sub('c', 'codex', ['c.txt'], 'NEEDS b.txt\nNEEDS s.txt\nWRITE c.txt C', ['a', 's']));
+    const first = await x.go(p, o);
+    assert.equal(first.status, 'merged');
+    assert.ok(x.has('s.txt') && !x.has('a.txt') && !x.has('c.txt'));
+    assert.equal(nextStep(readRun(first.runId, x.home)), 'continue');
+    x.write('mine.txt', 'mine'); x.g('add', '-A'); x.g('commit', '-qm', 'mine');
+    const from = x.events.length, r = await x.go(p, { ...o, runId: first.runId, resume: true });
+    assert.equal(r.status, 'merged', r.error);
+    assert.ok(['s.txt', 'a.txt', 'b.txt', 'c.txt', 'mine.txt'].every(x.has));
+    const later = x.events.slice(from);
+    assert.deepEqual(later.filter((e) => e.type === 'lane' && e.state === 'working').map((e) => e.id), ['a', 'c']);
+    assert.ok(!later.some((e) => e.type === 'commit' && e.subject === 'First'));
+    assert.equal(nextStep(readRun(first.runId, x.home)), null);
+  });
+  it('builds a follow-up on unfinished work, and tells the planner', async (t) => {
+    const x = setup(t), log = path.join(x.home, '..', 'prompts'), env = { ...process.env, FAKE_PROMPTS: log };
+    const first = await x.go(plan(sub('s', 'codex', ['s.txt'], 'WRITE s.txt S'), sub('a', 'claude', ['a.txt'], 'WRITE a.txt A\nCOMMIT First | One.\nFAIL'), sub('c', 'codex', ['c.txt'], 'WRITE c.txt C', ['a'])), { options: {}, ask: answers(x, { unfinished: () => false }) });
+    assert.equal(first.status, 'merged');
+    const next = { parent: first.runId, accounts: { claude: { env }, codex: { env } } };
+    await x.go(two, { ...next, ask: async () => false });
+    assert.doesNotMatch(x.g('branch'), /combined-/);
+    const r = await x.go(plan(sub('d', 'codex', ['d.txt'], 'NEEDS a.txt\nNEEDS s.txt\nWRITE d.txt D')), next);
+    assert.equal(r.status, 'merged', r.error);
+    assert.ok(x.has('a.txt') && x.has('d.txt'));
+    const said = fs.readFileSync(log, 'utf8');
+    assert.match(said, /do a: stopped before it was finished\. What it did so far is in the current directory/);
+    assert.match(said, /do c: never started/);
+    assert.match(said, /The computer runs \w+\. Installed: .*node/);
+  });
+});
+
+it('starts programs in their folder, also for those that ask PWD', async (t) => {
+  const x = setup(t, { git: false });
+  const r = await run(process.execPath, ['-p', 'process.env.PWD + "|" + process.cwd()'], { cwd: x.repo, env: { ...process.env, PWD: '/elsewhere' } });
+  assert.deepEqual(r.stdout.trim().split('|'), [x.repo, x.repo]);
+});
+it('ends a silent program, but never a busy one', async () => {
+  const js = (code) => [process.execPath, ['-e', code]];
+  const quiet = await run(...js('setTimeout(()=>{},20000)'), { idleMs: 1500 });
+  assert.deepEqual([quiet.timedOut, quiet.idle], [true, true]);
+  const busy = await run(...js('let n=0;const t=setInterval(()=>{console.log(n);if(++n>7)clearInterval(t)},400)'), { idleMs: 1500 });
+  assert.deepEqual([busy.code, busy.timedOut], [0, false]);
+});
 it('keeps waiting tasks in order', (t) => {
   const x = setup(t, { git: false }), q = openQueue(x.home);
   const a = q.add({ task: 'a' }), b = q.add({ task: 'b' });

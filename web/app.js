@@ -72,9 +72,9 @@ const levelText = (l) => el('dl', { className: 'level small' }, [['Files', l.fil
 const levelName = (agent, id) => (agentInfo[agent]?.levels ?? []).find((l) => l.id === id)?.name ?? { safe: 'Safe', commands: 'Commands and internet', full: 'Full access', container: 'In a container' }[id];
 
 /** A question in a dialog. Resolves to true, the typed text, { text, checked } when it has a checkbox, or null when cancelled. */
-function dialog({ title, text, action, value, label, max = 40, check, link }) {
+function dialog({ title, text, action, value, label, max = 40, check, link, options }) {
   return new Promise((resolve) => {
-    const input = label && el('input', { type: 'text', id: 'dialog-input', value: value ?? '', maxLength: max, required: true, spellcheck: false });
+    const input = options ? el('select', { id: 'dialog-input' }, options.map(([v, name]) => el('option', { value: v }, name))) : label && el('input', { type: 'text', id: 'dialog-input', value: value ?? '', maxLength: max, required: true, spellcheck: false });
     const box = check && el('input', { type: 'checkbox' });
     let answer = null;
     const d = el('dialog', { onclose: () => { d.remove(); resolve(answer); }, 'aria-label': title },
@@ -85,7 +85,7 @@ function dialog({ title, text, action, value, label, max = 40, check, link }) {
         el('div', { className: 'row' }, el('button', { type: 'button', className: 'button', onclick: () => d.close() }, action ? 'Cancel' : 'Close'), action && el('button', { className: 'button main', type: 'submit' }, action))));
     document.body.append(d);
     d.showModal();
-    input?.select();
+    if (!options) input?.select();
   });
 }
 
@@ -180,7 +180,7 @@ const refresh = attempt(look);
 /** A Windows notification when a task needs the user and they are not looking at it. */
 function tell(was, r) {
   if (localStorage.getItem('notify') !== 'on' || !('Notification' in window) || Notification.permission !== 'granted') return;
-  const text = r.asking && r.asking !== was.asking ? { git: 'Your project needs a decision', plan: 'The plan is ready for you', merge: 'The result is ready for you', pick: 'The versions are ready to compare', limit: 'A usage limit was reached' }[r.asking]
+  const text = r.asking && r.asking !== was.asking ? { git: 'Your project needs a decision', plan: 'The plan is ready for you', merge: 'The result is ready for you', pick: 'The versions are ready to compare', limit: 'A usage limit was reached', unfinished: 'A part of the task is not finished' }[r.asking]
     : r.status !== was.status ? { failed: 'The task failed', conflict: 'The agents\u2019 work clashed' }[r.status] : null;
   if (!text || (!document.hidden && document.hasFocus() && location.hash === `#run/${r.id}`)) return;
   const n = new Notification(text, { body: r.task.slice(0, 140), tag: r.id, icon: '/icon.svg' });
@@ -212,6 +212,7 @@ function meter(w, label) {
 const useText = (a) => {
   if (!a?.status) return 'Checking';
   if (!a.status.signedIn) return a.status.missing ? 'Not installed' : a.status.needsKey ? 'Needs a key' : 'Not signed in';
+  if (a.status.noModel) return 'Choose a model';
   const w = busiest(a);
   return !w ? 'Ready' : w.used >= 100 ? 'Limit reached' : `${Math.round(w.used)}% used`;
 };
@@ -423,12 +424,12 @@ function showForm() {
       const field = (key, name) => el('div', { className: 'field' }, el('label', { htmlFor: `${agent}-${key}` }, name), p[key]);
       p.draw = () => {
         const text = (s) => s.selectedOptions[0]?.textContent, info = agentInfo[agent], off = !p.on.checked || info?.ok === false && !info.checking;
-        p.label.replaceChildren(el('b', {}, NAMES[agent]), off ? (p.on.checked ? ' not ready' : ' off') : ` ${p.model.value ? text(p.model) : 'default'}${p.effort.value ? `, ${text(p.effort).toLowerCase()}` : ''}`, !off && p.level.value && !['safe', 'container'].includes(p.level.value) ? el('span', { className: p.level.value === 'full' || agent !== 'codex' ? 'risky' : '' }, `, ${text(p.level).toLowerCase()}`) : '');
+        p.label.replaceChildren(el('b', {}, NAMES[agent]), off ? (p.on.checked ? ' not ready' : ' off') : ` ${p.model.value ? text(p.model) : book?.accounts.find((x) => x.id === p.account.value)?.status?.noModel ? 'needs a model' : 'default'}${p.effort.value ? `, ${text(p.effort).toLowerCase()}` : ''}`, !off && p.level.value && !['safe', 'container'].includes(p.level.value) ? el('span', { className: p.level.value === 'full' || agent !== 'codex' ? 'risky' : '' }, `, ${text(p.level).toLowerCase()}`) : '');
         const l = info?.levels?.find((x) => x.id === p.level.value);
         p.means.replaceChildren(...(l ? [levelText(l)] : []));
         p.box.classList.toggle('off', off);
         const a = book?.accounts.find((x) => x.id === p.account.value);
-        p.use.textContent = info?.problem ? `${info.problem[0].toUpperCase()}${info.problem.slice(1)}.` : a ? `${a.name}: ${useText(a).toLowerCase()}` : '';
+        p.use.textContent = info?.problem ? `${info.problem[0].toUpperCase()}${info.problem.slice(1)}.` : a?.status?.noModel && !p.model.value ? `${a.status.problem.replace(' when you start a task', ' below')}` : a ? `${a.name}: ${useText(a).toLowerCase()}` : '';
       };
       p.box = pick(p.label, `${NAMES[agent]} settings`, '', el('label', { className: 'check' }, p.on, el('span', {}, `Use ${NAMES[agent]} in this task`)), field('account', 'Account'), p.use, field('model', 'Model'), field('effort', 'Thinking effort'), field('level', 'Permissions in this task'), p.means, el('a', { className: 'small', href: '#accounts' }, 'Manage agents')).box;
       // Every task starts from the agent's own setting. More than that is never remembered.
@@ -737,9 +738,24 @@ function showRun(id) {
     await refresh();
     location.hash = 'new';
   }) }, 'Delete task');
+  /** Carrying on uses the choices of before. When an agent's own model is gone, ask for another. Null when the user cancels. */
+  async function pickModels() {
+    const models = {};
+    const open = Object.entries(run.using ?? {}).filter(([agent, u]) => !u.model && agentInfo[agent] && !agentInfo[agent].hasAccounts).map(([agent]) => agent);
+    // Right after the app starts, an agent may not have been checked yet.
+    for (let i = 0; i < 25 && open.some((a) => !lastAccount(a)?.status); i++) { await loadBook(); await new Promise((r) => { setTimeout(r, 800); }); }
+    for (const [agent, u] of Object.entries(run.using ?? {})) {
+      const gone = lastAccount(agent)?.status?.noModel;
+      if (!gone || u.model) continue;
+      const choice = await dialog({ title: `Choose a model for ${NAMES[agent]}`, text: `It is set to ${gone}, which is not available on this computer.`, label: 'Model', options: (book.models[agent] ?? []).map((m) => [m.id, m.name]), action: 'Use this model' });
+      if (!choice) return null;
+      models[agent] = choice;
+    }
+    return models;
+  }
   const goOn = el('button', { className: 'button main', type: 'button', hidden: true, onclick: attempt(async () => {
     goOn.disabled = true;
-    try { await api(`/api/runs/${id}/continue`, {}); route(); } finally { goOn.disabled = false; }
+    try { const models = await pickModels(); if (models) { await api(`/api/runs/${id}/continue`, { models }); route(); } } finally { goOn.disabled = false; }
   }) });
   const tryIt = el('button', { className: 'button', type: 'button', hidden: true, onclick: attempt(async () => {
     const key = `try ${run.root}`;
@@ -882,7 +898,7 @@ function showRun(id) {
     const r = state.runs.find((x) => x.id === id);
     const done = ['merged', 'kept'].includes(stage);
     goOn.hidden = !over || !r?.next;
-    goOn.textContent = r?.next === 'merge' ? 'Merge now' : 'Continue';
+    goOn.textContent = r?.next === 'merge' ? 'Merge now' : stage === 'merged' ? 'Finish the rest' : 'Continue';
     tryIt.hidden = !done && stage !== 'approve-merge';
     github.hidden = !done;
     if (!over || !done || ask.querySelector('.follow')) return;
@@ -892,7 +908,7 @@ function showRun(id) {
       e.preventDefault();
       if (!words.value.trim() || send.disabled) return;
       send.disabled = true;
-      try { location.hash = `run/${(await api('/api/runs', { parent: id, task: words.value, files: files.ids() })).id}`; } finally { send.disabled = false; }
+      try { const models = await pickModels(); if (models) location.hash = `run/${(await api('/api/runs', { parent: id, task: words.value, files: files.ids(), models })).id}`; } finally { send.disabled = false; }
     }) }), files = attachments(form);
     form.append(files.button, el('div', { className: 'follow-words' }, files.list, words), send);
     ask.replaceChildren(form);
@@ -1091,6 +1107,8 @@ function showRun(id) {
       plan: () => ['Start the agents with this plan?', `${wide()}You can still change the parts above. ${wide() ? '' : 'Your project stays as it is until you merge.'}`, ['Start agents', planBody], ['Cancel', no]],
       merge: () => [`Merge this into ${e.branch}?`, 'The agents\u2019 branches stay, so you can look back at each commit.', [`Merge into ${e.branch}`, yes], ['Keep separate', no]],
       pick: () => ['Which version do you want?', 'The other versions stay on their own branches.', ...e.options.map((o) => [`Use ${NAMES[compared?.options.find((x) => x.id === o)?.agent] || o}\u2019s`, { pick: o }]), ['Stop here', no]],
+      unfinished: () => [`\u201c${e.title}\u201d is not finished`, `${NAMES[e.agent]}: ${e.error}. Its commits are safe.${e.waiting?.length ? ` Without it, ${e.waiting.join(' and ')} cannot start.` : ''}`,
+        ['Continue this part', { choice: 'again' }], ...(e.others ?? []).slice(0, 2).map((a) => [`Let ${NAMES[a]} finish it`, { to: a }]), ['Go on without it', no]],
       limit: () => [`${NAMES[e.agent]} has reached its usage limit`, `${e.account ? `Account: ${e.account}. ` : ''}${e.resetsAt ? `It resets ${resetText(e.resetsAt)}. ` : ''}Work done so far is safe. Waiting only works while Orchestrator stays open.`,
         ...(e.others ?? [e.agent === 'claude' ? 'codex' : 'claude']).slice(0, 3).map((a) => [`Let ${NAMES[a]} finish it`, { to: a }]), [e.resetsAt > Date.now() ? 'Wait for the reset' : 'Try again now', { choice: 'wait' }], ['Stop this part', no]],
     }[e.kind]();

@@ -28,15 +28,18 @@ const abilities = (a) => {
   return 'reads and edits files, runs commands, and can use the internet, for example to install packages';
 };
 
-export function plannerPrompt(task, { agents, problems, offered = [], wanted = [], before, change, files = [] } = {}) {
+export function plannerPrompt(task, { agents, problems, offered = [], wanted = [], before, change, files = [], tools } = {}) {
   return `You plan work for ${agents.length === 1 ? 'a coding agent' : `${agents.length} coding agents`}. Read the project in the current directory, rewrite the task clearly, and split it.
-Do not change any files.
-
+Do not change any files. You can only read inside this directory: you cannot run commands, read git history or look elsewhere on the computer, so do not try.
+${tools ? `The computer runs ${process.platform === 'win32' ? 'Windows' : process.platform === 'darwin' ? 'macOS' : 'Linux'}. Installed: ${tools.have.join(', ') || 'none of the usual tools'}. Not found: ${tools.miss.join(', ') || 'nothing'}. When something the task needs is missing, still have it written, and say in "reasoning" that the user must install it to try it.
+` : ''}
 The agents:
 ${agents.map((a) => `- "${a.id}": ${abilities(a)}.${a.about ? ` ${a.about}` : ''}`).join('\n')}
 
 Rules:
 - Use 1 to ${MAX_SUBTASKS} subtasks. Split only when it really helps. A small or tightly connected task should be ONE subtask.
+- Work that needs commands, such as installing packages, building or testing, belongs to an agent that can run them. Later parts are blocked until the parts they depend on are done, so depend only on what is really needed.
+- Agents cannot see other branches or merge them. Everything they should build on is already in the current directory.
 - Subtasks without a dependency between them run at the same time in separate copies of the project, so they must not touch the same files.
 - If a subtask needs another's result, list that id in depends_on. It then starts from a copy that contains the result.
 - The agents cannot see each other or this conversation. Each prompt must stand alone: goal, files, exact names and signatures of anything shared, and what done looks like.

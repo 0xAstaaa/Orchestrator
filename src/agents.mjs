@@ -88,7 +88,11 @@ export function makeLooseReader({ cwd, act, hideJson }) {
       if (p?.state && p.state.status !== 'running') result(id, p.state.output ?? p.state.error, p.state.status === 'error');
     } else if (m.type === 'tool_result') result(m.tool_id ?? m.tool_use_id, m.output ?? m.content, m.status === 'error' || m.is_error);
     else if (m.type === 'result') { if (typeof m.result === 'string' && m.result.trim()) last = m.result.trim(); if (m.is_error || m.status === 'error') error = m.error?.message ?? m.result ?? 'it reported an error'; }
-    else if (m.type === 'error') { error = m.error?.data?.message ?? m.error?.message ?? m.message ?? 'it reported an error'; act({ kind: 'problem', text: clip(error, 600) }); }
+    else if (m.type === 'error') {
+      const text = m.error?.data?.message ?? m.error?.message ?? m.message ?? 'it reported an error';
+      error ??= text; // the first one is the cause, and later ones only say that something went wrong
+      act({ kind: 'problem', text: clip(text, 600) });
+    }
   };
   return { line, text: () => { flush(); return last; }, error: () => error, usage: () => usage };
 }
@@ -110,6 +114,13 @@ export function makeReader(engine, { cwd, act, committed, hideJson }) {
   const commits = new Set();
   const say = (text) => { const t = String(text ?? '').trim(); if (t && !(hideJson && t.startsWith('{'))) act({ kind: 'say', text: clip(t) }); };
 
+  /** Claude's own notes about a refused or missed step are written for Claude. Say in a few words what matters to a person. */
+  const problem = (raw) => {
+    const text = String(raw ?? ''), refused = text.match(/requested permissions? to (.+?)(?:, but|\.\s|\n|$)/i)?.[1];
+    if (refused || /Permission for this tool use was denied/i.test(text)) act({ kind: 'problem', text: `Not allowed here: ${refused ?? 'this step'}. It goes on without it.` });
+    // Looking for a file that is not there, or trying an edit again, is ordinary work.
+    else if (!/does not exist|String to replace not found|has not been read yet|modified since read|No files found/i.test(text)) act({ kind: 'problem', text: clip(text, 600) });
+  };
   const claude = (m) => {
     const blocks = Array.isArray(m.message?.content) ? m.message.content : [];
     for (const b of blocks) {
@@ -118,13 +129,13 @@ export function makeReader(engine, { cwd, act, committed, hideJson }) {
       else if (m.type === 'assistant' && b.type === 'tool_use') {
         const i = b.input ?? {};
         if (b.name === 'Read') act({ kind: 'read', text: rel(i.file_path) });
-        else if (b.name === 'Glob' || b.name === 'Grep') act({ kind: 'search', text: String(i.pattern ?? '') });
+        else if (b.name === 'Glob' || b.name === 'Grep') act({ kind: 'search', text: `${i.pattern ?? ''}${i.path ? ` in ${rel(i.path)}` : i.glob ? ` in ${i.glob}` : ''}` });
         else if (b.name === 'Edit') act({ kind: 'edit', text: rel(i.file_path), detail: clip(`${lines(i.old_string, '-')}\n${lines(i.new_string, '+')}`) });
         else if (b.name === 'Write') act({ kind: 'edit', text: rel(i.file_path), detail: clip(lines(i.content, '+')) });
         else if (b.name === 'mcp__work__commit') commits.add(b.id);
       } else if (m.type === 'user' && b.type === 'tool_result') {
         if (commits.has(b.tool_use_id)) committed();
-        else if (b.is_error) act({ kind: 'problem', text: clip(typeof b.content === 'string' ? b.content : b.content?.map((c) => c.text ?? '').join('\n'), 600) });
+        else if (b.is_error) problem(typeof b.content === 'string' ? b.content : b.content?.map((c) => c.text ?? '').join('\n'));
       }
     }
   };
@@ -152,7 +163,7 @@ export function makeReader(engine, { cwd, act, committed, hideJson }) {
  * With `tree` it may edit that copy and commit to it; otherwise it can only read.
  * With a schema, `data` holds the parsed JSON answer.
  */
-export async function callAgent(def, { command, author, cwd, prompt, tree, inbox, files = [], readable = [], schema, model, effort, env: accountEnv, timeoutMs, workDir, name, act = () => {}, committed = () => {}, signal }) {
+export async function callAgent(def, { command, author, cwd, prompt, tree, inbox, files = [], readable = [], schema, model, effort, env: accountEnv, timeoutMs, idleMs, workDir, name, act = () => {}, committed = () => {}, signal }) {
   const [file, ...prefix] = command;
   const logFile = path.join(workDir, `${name}.log`);
   const env = { ...(accountEnv ?? agentEnv()) };
@@ -194,7 +205,7 @@ export async function callAgent(def, { command, author, cwd, prompt, tree, inbox
     if (schema) args.push('--json-schema', JSON.stringify(schema));
     if (model) args.push('--model', model);
     if (effort) args.push('--effort', effort);
-    r = await run(file, [...prefix, ...args], { cwd, env, input: prompt, timeoutMs, logFile, onLine, signal });
+    r = await run(file, [...prefix, ...args], { cwd, env, input: prompt, timeoutMs, idleMs, logFile, onLine, signal });
     let reply;
     for (const line of r.stdout.split('\n')) try { const m = JSON.parse(line); if (m.type === 'result') reply = m; } catch { /* not a message */ }
     text = reply?.result ?? '';
@@ -225,14 +236,14 @@ export async function callAgent(def, { command, author, cwd, prompt, tree, inbox
     }
     if (model) args.push('-m', model);
     if (effort) args.push('-c', `model_reasoning_effort=${JSON.stringify(effort)}`);
-    r = await run(file, [...prefix, ...args, '-'], { cwd, env, input: prompt, timeoutMs, logFile, onLine, signal });
+    r = await run(file, [...prefix, ...args, '-'], { cwd, env, input: prompt, timeoutMs, idleMs, logFile, onLine, signal });
     if (fs.existsSync(answerFile)) text = fs.readFileSync(answerFile, 'utf8');
     if (schema) try { data = JSON.parse(text); } catch { /* reported below */ }
     if (!text) error = complaint ?? 'Codex gave no final answer';
   }
 
   if (r.stopped) error = 'stopped';
-  else if (r.timedOut) error = `timed out after ${Math.round(r.ms / 1000)}s`;
+  else if (r.timedOut) error = late(r);
   else if (r.code !== 0) error = `exited with code ${r.code}: ${(error ?? r.stderr).trim().slice(-400)}`;
   else if (!error && schema && !data) error = 'the reply did not match the requested format';
   // Used up the plan's allowance: the caller can pause instead of failing.
@@ -258,20 +269,22 @@ export async function callAgent(def, { command, author, cwd, prompt, tree, inbox
     }
     // It has no way to tell when it commits, so look now and then.
     const timer = tree && !def.sandbox && setInterval(committed, 3000);
-    const r = def.sandbox ? await runInSandbox(def, { args: raw, words, usesFile, cwd, tree, readable, workDir, name, inbox, committed, identity: tree ? await identityEnv(tree.dir, author) : {}, env: Object.fromEntries(Object.keys(def.env ?? {}).map((k) => [k, env[k] ?? ''])), timeoutMs, logFile, onLine: reader.line, signal }) : await run(file, [...prefix, ...args], { cwd, env, input: usesFile ? '' : words, timeoutMs, logFile, onLine: reader.line, signal });
+    const r = def.sandbox ? await runInSandbox(def, { args: raw, words, usesFile, cwd, tree, readable, workDir, name, inbox, committed, identity: tree ? await identityEnv(tree.dir, author) : {}, env: Object.fromEntries(Object.keys(def.env ?? {}).map((k) => [k, env[k] ?? ''])), timeoutMs, idleMs, logFile, onLine: reader.line, signal }) : await run(file, [...prefix, ...args], { cwd, env, input: usesFile ? '' : words, timeoutMs, idleMs, logFile, onLine: reader.line, signal });
     clearInterval(timer);
     const tail = r.stdout.split('\n').at(-1);
     if (tail) reader.line(tail);
     const text = reader.text(), data = schema ? jsonIn(text) : undefined;
     let error = reader.error();
     if (r.stopped) error = 'stopped';
-    else if (r.timedOut) error = `timed out after ${Math.round(r.ms / 1000)}s`;
+    else if (r.timedOut) error = late(r);
     else if (r.code !== 0) error = `exited with code ${r.code}: ${(error ?? (r.stderr.trim() || text)).trim().slice(-400)}`;
     else if (!error && schema && !data) error = 'the reply did not match the requested format';
     else if (!error && !text && !tree) error = `${def.name} gave no answer`;
     return { ok: !error, error, limit: isLimit(error, r), text, data, usage: reader.usage(), ms: r.ms, logFile };
   }
 }
+const minutes = (ms) => (ms < 90000 ? `${Math.round(ms / 1000)} seconds` : `${Math.round(ms / 60000)} minutes`);
+const late = (r) => (r.idle ? `timed out: it gave no sign of life, ${minutes(r.ms)} after it started` : `timed out after ${minutes(r.ms)}`);
 const isLimit = (error, r, blocked = false) => Boolean(error) && !r.stopped && !r.timedOut && (blocked || /(usage|session|weekly|5-hour|rate) limit|hit your .{0,20}limit|out of .{0,20}usage|quota|insufficient balance/i.test(error));
 
 /** Whether an agent can be used now. Programs without a known check are taken at their word. */
