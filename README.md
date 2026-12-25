@@ -1,3 +1,5 @@
+<img src="web/icon.svg" width="96" alt="">
+
 # Orchestrator
 
 [![Tests](https://github.com/0xAstaaa/Orchestrator/actions/workflows/test.yml/badge.svg)](https://github.com/0xAstaaa/Orchestrator/actions/workflows/test.yml)
