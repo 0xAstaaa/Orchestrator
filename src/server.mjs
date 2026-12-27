@@ -7,7 +7,7 @@ import { PRESETS, addPreset, canPlan, readConfig, setPermissions } from './confi
 import { openAccounts, checkAccount, hasAccounts, openWindow, openTerminal, openFile, EFFORT, MODEL_NAME } from './accounts.mjs';
 import { findAgent, locate } from './find.mjs';
 import { UserError, inspectFolder, tryGit } from './git.mjs';
-import { findGh, githubState, openIssues, openPullRequest, pushProject } from './github.mjs';
+import { githubChecks, findGh, githubState, openIssues, openPullRequest, pushProject } from './github.mjs';
 import { levelOf, levelsOf } from './permissions.mjs';
 import { openMemory } from './memory.mjs';
 import { PICTURE } from './pictures.mjs';
@@ -20,6 +20,8 @@ import { openSide } from './side.mjs';
 import { sandboxLogin, sandboxState } from './sandbox.mjs';
 import { addStats, readStats, recordText } from './stats.mjs';
 import { listSkills, readSkill, removeSkill, saveSkill } from './skills.mjs';
+import { forecast, openRates, readCosts } from './forecast.mjs';
+import { openTemplates } from './templates.mjs';
 import { orchestrate, clean, undoMerge, nextStep, readRun, newRunId, isRunId, defaultHome } from './orchestrate.mjs';
 
 const samePath = (a, b) => { const p = (x) => { const r = path.resolve(String(x)); return process.platform === 'win32' ? r.toLowerCase() : r; }; return p(a) === p(b); };
@@ -63,7 +65,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
   const runsDir = path.join(home, 'runs');
   const accounts = openAccounts(home), side = openSide(runsDir);
   accounts.sweep();
-  const queue = openQueue(home), uploads = openUploads(home), schedule = openSchedule(home), memory = openMemory(home);
+  const queue = openQueue(home), uploads = openUploads(home), schedule = openSchedule(home), memory = openMemory(home), templates = openTemplates(home), rates = openRates(home);
   uploads.sweep(new Set([...queue.list(), ...schedule.list()].flatMap((q) => q.files ?? [])));
   let checkedFor, lastLook = 0;
   const checked = new Map(); // account id -> { at, status, busy }
@@ -128,7 +130,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     agents: Array.isArray(b.agents) ? b.agents.map(String).filter((x) => defOf(x)) : b.accounts ? Object.keys(b.accounts).filter((x) => defOf(x)) : undefined,
     planner: defOf(b.planner) ? b.planner : undefined, test: text(b.test), setup: text(b.setup),
     review: Boolean(b.review), fix: Boolean(b.fix), auto: Boolean(b.auto), compare: Boolean(b.compare), supervise: Boolean(b.supervise) && !b.compare, findTests: b.findTests !== false, maxTokens: Math.max(0, Math.min(1e10, Math.round(Number(b.maxTokens) || 0))), autoMerge: Boolean(b.autoMerge),
-    askFirst: b.askFirst !== false, pictures: b.pictures !== false, question: b.question === true,
+    askFirst: b.askFirst !== false, pictures: b.pictures !== false, autoSwitch: b.autoSwitch !== false, security: b.security !== false, circles: b.circles !== false, preview: b.preview !== false, explain: b.question === true && b.explain === true, question: b.question === true,
     issue: Number.isInteger(b.issue?.number) && b.issue.number > 0 ? { number: b.issue.number } : undefined,
     skills: (Array.isArray(b.skills) ? b.skills : []).map(String).slice(0, 50), autoSkills: Boolean(b.autoSkills),
   });
@@ -150,11 +152,11 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
       if (!['merged', 'kept', 'reported'].includes(before.status)) throw new UserError('Finish this task first.');
       const was = optionsOf(before.id), next = defOf(b.agent) && canPlan(defOf(b.agent)) ? { planner: b.agent, agents: was.agents && [...new Set([...was.agents, b.agent])] } : {};
       return launch({ id: newRunId(), task, folder: before.root, // Extra permissions were given for one task, so a follow-up starts without them.
-        options: { ...withModels({ ...was, ...next }, b.models), compare: false, question: b.question === true, permissions: {} }, parent: before.id, agreed: b.agreed, files: attached });
+        options: { ...withModels({ ...was, ...next }, b.models), compare: false, question: b.question === true, explain: false, permissions: {} }, parent: before.id, agreed: b.agreed, files: attached });
     }
     if (!String(b.folder ?? '').trim()) throw new UserError('Choose a project folder first.');
     const options = cleanOptions(b);
-    const { planner: _p, test: _t, setup: _s, compare: _c, supervise: _v, question: _q, issue: _i, permissions: _l, ...last } = options;
+    const { planner: _p, test: _t, setup: _s, compare: _c, supervise: _v, question: _q, explain: _e, issue: _i, permissions: _l, ...last } = options;
     const { root } = await inspectFolder(String(b.folder).trim());
     if (b.queue === true && !options.question && [...active.values()].some((r) => r.root === root && !r.question)) {
       accounts.remember(last);
@@ -174,10 +176,10 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
   }
   /** Earlier choices, with the models the user has picked anew. */
   const withModels = (o, models) => cleanOptions({ ...o, models: { ...o.models, ...models } });
-  async function resume(id, models) {
+  async function resume(id, models, permissions) {
     const r = readRun(id, home);
     if (active.has(id) || !nextStep(r, summary(id).status)) throw new UserError('This task cannot be continued.');
-    return launch({ id, task: r.task, folder: r.root, options: withModels(r.options, models), resume: true });
+    return launch({ id, task: r.task, folder: r.root, options: withModels(permissions && typeof permissions === 'object' ? { ...r.options, permissions: { ...r.options.permissions, ...permissions } } : r.options, models), resume: true });
   }
 
   async function launch({ id, task, folder: input, options, parent, stage, agreed, files = [], resume: again = false, unattended = false }) {
@@ -214,6 +216,8 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     const stopper = new AbortController();
     const run = { root: folder.root, question: options.question, parent, accounts: team.map((d) => chosen[d.id].id), team: team.map((d) => d.id), answers: new Map(), listeners: new Set(), control: {} };
     run.stop = () => { stopper.abort(); for (const q of run.answers.values()) q.resolve(false); };
+    // How full each plan is now, when that is known, to learn afterwards what a task takes.
+    const plans = run.accounts.map((k) => ({ k, before: checked.get(k)?.status?.windows })), took = new Map();
     active.set(id, run);
     let begun;
     const started = new Promise((resolve) => { begun = resolve; });
@@ -222,10 +226,11 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
       runId: id, task, repo: folder.root, home, userHome, agreed, parent, stage, resume: again, options: { ...options, agents: run.team }, signal: stopper.signal, control: run.control,
       agents: team, author, bins: Object.fromEntries(team.map((d) => [d.id, a[d.id].command])),
       planner: options.planner, test: options.test, setup: options.setup, review: options.review, fix: options.fix, yes: (options.auto || unattended) && !options.issue, compare: options.compare, supervise: options.supervise, autoMerge: options.autoMerge && !options.issue, findTests: options.findTests, maxTokens: options.maxTokens, record: recordText(allStats(), run.team), files: uploads.find(files),
-      skills: { chosen: options.skills, auto: options.autoSkills }, mayAsk: options.askFirst && !unattended, pictures: options.pictures, question: options.question, issue: options.issue, modelChoices, accounts: chosen, models, efforts: options.efforts,
+      skills: { chosen: options.skills, auto: options.autoSkills }, mayAsk: options.askFirst && !unattended, pictures: options.pictures, autoSwitch: options.autoSwitch !== false, security: options.security !== false, circles: options.circles !== false, preview: options.preview !== false, explain: options.explain, question: options.question, issue: options.issue, modelChoices, accounts: chosen, models, efforts: options.efforts,
       // Nobody is there for a scheduled task, so every question gets the careful answer: no.
-      ask: unattended ? async () => false : (kind, askId) => new Promise((resolve) => { run.answers.set(askId, { kind, resolve }); }),
-      emit: (event) => { begun(); for (const send of run.listeners) send(event); },
+      // Only an agent that goes in circles is replaced, once, because the others may well finish its part.
+      ask: unattended ? async (kind, _, e) => (kind === 'stuck' && e.times === 1 && e.others.length ? { to: e.others[0] } : false) : (kind, askId) => new Promise((resolve) => { run.answers.set(askId, { kind, resolve }); }),
+      emit: (event) => { begun(); if (event.type === 'usage' && chosen[event.agent]) took.set(chosen[event.agent].id, (took.get(chosen[event.agent].id) ?? 0) + (event.input ?? 0) + (event.output ?? 0)); for (const send of run.listeners) send(event); },
     }).then((r) => { result = r; }).catch((e) => { problem = e; }).finally(async () => {
       begun();
       active.delete(id);
@@ -241,6 +246,8 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
       }
       for (const send of run.listeners) send(null);
       if (!started && !run.question) startNext(run.root);
+      const noting = closing ? null : Promise.all(plans.filter((p) => p.before?.length && took.get(p.k)).map(async ({ k, before }) => { try { await checkOne(k); rates.note(k, before, checked.get(k)?.status?.windows, took.get(k)); } catch { /* the account is gone */ } })).finally(() => pending.delete(noting));
+      if (noting) { pending.add(noting); await noting; }
     });
     await started; // now its files exist, so the page can open it
     if (problem) throw problem;
@@ -255,6 +262,19 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
       return counted.get(id).stats;
     }));
   }
+
+  /** What a plan with these parts will probably use. `parts` names the agent of each. */
+  function forecastFor(id, parts) {
+    const r = readRun(id, home), events = history(id), run = events.find((e) => e.type === 'run') ?? {}, options = r.options ?? {};
+    const costs = listRuns().filter((x) => x.id !== id).flatMap((x) => {
+      const { mtimeMs } = fs.statSync(path.join(runsDir, x.id, 'events.jsonl'), { throwIfNoEntry: false }) ?? {}, c = costOf.get(x.id);
+      if (c?.stamp !== mtimeMs) costOf.set(x.id, { stamp: mtimeMs, costs: readCosts(history(x.id)) });
+      return costOf.get(x.id).costs ?? [];
+    });
+    const account = (agent) => options.accounts?.[agent] ?? `${agent}-main`;
+    return { agents: forecast({ parts: parts.filter((a) => defOf(a)).slice(0, 50), costs, boss: options.supervise ? run.planner : null, rate: (a, w) => rates.rate(account(a), w), windows: (a) => checked.get(account(a))?.status?.windows ?? [] }), supervise: Boolean(options.supervise) };
+  }
+  const costOf = new Map(), pending = new Set(); // looks at the usage after a task, which must end before the app does
 
   /** Start what is due. A time that passed while Orchestrator was closed counts once. */
   let looking = false;
@@ -404,9 +424,11 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
       }
       if (area === 'stats') return allStats();
       if (area === 'memory') return { projects: memory.all() };
+      if (area === 'templates') return { templates: templates.list() };
       if (area === 'schedule') return { tasks: schedule.list().map(({ options, files, ...s }) => ({ ...s, maxTokens: options.maxTokens, autoMerge: options.autoMerge && Boolean(options.test), supervise: options.supervise, question: options.question,
         // More than the standard permissions are a standing grant here, so they are always shown.
         wide: defs().filter((d) => !options.agents || options.agents.includes(d.id)).flatMap((d) => { const l = levelOf(d, options.permissions?.[d.id]); return ['commands', 'full'].includes(l) ? [`${d.name}: ${levelsOf(d).find((x) => x.id === l)?.name ?? l}`] : []; }) })) };
+      if (area === 'checks') return githubChecks((await inspectFolder(mine(url.searchParams.get('folder') || '.'))).root, gh, url.searchParams.has('log'));
       if (area === 'issues') return { issues: await openIssues((await inspectFolder(mine(url.searchParams.get('folder') || '.'))).root, gh) };
       if (area === 'config') {
         const have = new Set(defs().map((d) => d.id));
@@ -429,6 +451,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
         res.end(fs.readFileSync(file));
         return undefined;
       }
+      if (area === 'runs' && isRunId(id ?? '') && action === 'forecast') return forecastFor(id, (url.searchParams.get('parts') ?? '').split(',').filter(Boolean));
       if (area === 'runs' && isRunId(id ?? '') && action === 'side') { readRun(id, home); return side.list(id); }
       if (area === 'runs' && isRunId(id ?? '') && action === 'github') return githubState(readRun(id, home).root, gh);
       if (area === 'skills' && id) return readSkill(home, id);
@@ -453,6 +476,14 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
       const { root } = await inspectFolder(String(body.folder ?? '').trim() || '.');
       if (!memory.add(root, body.text, 'you')) throw new UserError('That is empty, or already there.');
       return {};
+    }
+    if (req.method === 'POST' && area === 'templates') {
+      const body = await read();
+      if (id && action === 'remove') { templates.remove(id); return {}; }
+      if (id) return null;
+      // Permissions are given for one task and never kept, and a folder, files or an issue belong to one task too.
+      const { permissions: _, issue: _i, explain: _e, ...options } = cleanOptions(body);
+      return { id: templates.add(body.name, body.task, options).id };
     }
     if (req.method === 'POST' && area === 'schedule') {
       const body = await read();
@@ -522,7 +553,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
         return {};
       }
       if (action === 'side') { if (body.stop) { await side.stop(id); return {}; } return askSide(id, body); }
-      if (action === 'continue') return resume(id, body.models);
+      if (action === 'continue') return resume(id, body.models, body.permissions); // from outside, no permissions arrive here
       if (action === 'undo') {
         free(readRun(id, home).root);
         await undoMerge(id, home, readConfig(home).author);
@@ -534,6 +565,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
       if (action === 'handover') { run.control.handOver(String(body.lane), String(body.to)); return {}; }
       if (action === 'message') { run.control.message(body.lane, body.text); return {}; }
       if (action === 'stop') { run.stop(); return {}; }
+      if (action === 'early') { if (!run.control.mergeEarly) throw new UserError('No part is finished yet.'); return run.control.mergeEarly(body.sure === true); }
       if (action === 'answer') {
         const answer = run.answers.get(body.ask);
         if (!answer) throw new UserError('This question was already answered.');
@@ -547,7 +579,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
         run.answers.delete(body.ask);
         if (answer.kind === 'merge' && Array.isArray(body.comments) && body.comments.length) reply = { comments: body.comments };
         if (answer.kind === 'questions' && Array.isArray(body.answers)) reply = { answers: body.answers };
-        answer.resolve(reply ?? (answer.kind === 'rejected' ? ['again', 'use'].includes(body.choice) && body.choice : answer.kind === 'pick' ? String(body.pick ?? '') || false : answer.kind === 'limit' && (['other', 'wait'].includes(body.choice) || typeof body.to === 'string') || answer.kind === 'unfinished' && (body.choice === 'again' || typeof body.to === 'string') ? (body.to ? { to: body.to } : body.choice) : body.yes === true));
+        answer.resolve(reply ?? (answer.kind === 'rejected' ? ['again', 'use'].includes(body.choice) && body.choice : answer.kind === 'pick' ? String(body.pick ?? '') || false : answer.kind === 'limit' && (['other', 'wait'].includes(body.choice) || typeof body.to === 'string') || ['unfinished', 'stuck'].includes(answer.kind) && (body.choice === 'again' || typeof body.to === 'string') ? (body.to ? { to: body.to } : body.choice) : body.yes === true));
         return {};
       }
     }
@@ -595,7 +627,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
       await respond(req, res, url);
     } catch (e) { fail(res, e); }
   });
-  return { server, active, close: () => { closing = true; clearInterval(clock); side.stopAll(); return remote.stop(); } };
+  return { server, active, close: () => { closing = true; clearInterval(clock); side.stopAll(); return Promise.all([remote.stop(), ...pending]); } };
 }
 
 async function readBody(req, max = 200000) {

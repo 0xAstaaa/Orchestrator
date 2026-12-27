@@ -128,6 +128,13 @@ export async function addWorktree(root, dir, branch, from) {
   return { dir, branch, base: await git(dir, 'rev-parse', 'HEAD'), link };
 }
 
+/** A copy only to look at, without a branch. It is moved to `commit` when it exists already. `keep` are folders that stay. */
+export async function lookAt(root, dir, commit, keep = []) {
+  if (!fs.existsSync(path.join(dir, '.git'))) { await git(root, 'worktree', 'add', '-q', '--force', '--detach', dir, commit); return; }
+  await git(dir, 'checkout', '-q', '--force', '--detach', commit);
+  await git(dir, 'clean', '-fdq', ...keep.flatMap((k) => ['-e', k]));
+}
+
 /** Open a branch again whose copy was removed. */
 export async function reopenWorktree(root, dir, branch) {
   await git(root, 'worktree', 'add', '-q', '--force', dir, branch);

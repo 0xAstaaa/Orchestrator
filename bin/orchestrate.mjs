@@ -40,6 +40,7 @@ Terminal options
   --supervise            the planner checks and tests every part, and hands out more work until the task is done
   --compare              every agent does the whole task, and you pick the best result
   --file <path>          attach a picture or another file; repeat it for more
+  --switch               at a usage limit, another agent goes on by itself
   --merge                merge without asking when the tests pass and nothing is open
   --skill <name>         a skill the agents should use; repeat it for more
   --plan-only            show the plan and stop
@@ -185,7 +186,7 @@ async function main() {
   let parsed;
   const s = { type: 'string' }, b = { type: 'boolean' };
   try {
-    parsed = parseArgs({ allowPositionals: true, options: { repo: s, test: s, setup: s, planner: s, agents: s, timeout: s, port: s, ...Object.fromEntries(CONFIG.agents.flatMap((a) => ['model', 'effort', 'account', 'permissions'].map((k) => [`${a.id}-${k}`, s]))), 'no-open': b, review: b, fix: b, 'max-tokens': s, supervise: b, question: b, compare: b, merge: b, file: { type: 'string', multiple: true }, skill: { type: 'string', multiple: true }, 'plan-only': b, yes: b, help: { type: 'boolean', short: 'h' } } });
+    parsed = parseArgs({ allowPositionals: true, options: { repo: s, test: s, setup: s, planner: s, agents: s, timeout: s, port: s, ...Object.fromEntries(CONFIG.agents.flatMap((a) => ['model', 'effort', 'account', 'permissions'].map((k) => [`${a.id}-${k}`, s]))), 'no-open': b, review: b, fix: b, 'max-tokens': s, supervise: b, question: b, compare: b, merge: b, switch: b, file: { type: 'string', multiple: true }, skill: { type: 'string', multiple: true }, 'plan-only': b, yes: b, help: { type: 'boolean', short: 'h' } } });
   } catch (e) { throw new UserError(e.message); }
   const { values: v, positionals } = parsed;
   if (v.help) { console.log(HELP); return 0; }
@@ -252,7 +253,7 @@ async function main() {
     modelChoices[a.id] = models.filter((m) => !m.older).slice(0, 12).map((m) => ({ id: m.id, about: m.about ?? m.name, efforts: m.efforts }));
   }));
   const common = { repo: v.repo ?? process.cwd(), agents: team, author: CONFIG.author, bins: Object.fromEntries(team.map((a) => [a.id, found[a.id].command])), ask, emit: print, planner: v.planner,
-    test: v.test, setup: v.setup, review: v.review, fix: v.fix, compare: v.compare, supervise: v.supervise, question: v.question, mayAsk: Boolean(process.stdin.isTTY), pictures: true, modelChoices, autoMerge: v.merge, findTests: true, maxTokens: Number(v['max-tokens']) || 0, record: recordOf(ids), skills: { chosen: (v.skill ?? []).map((x) => x.toLowerCase()) }, planOnly: v['plan-only'], yes: v.yes,
+    test: v.test, setup: v.setup, review: v.review, fix: v.fix, compare: v.compare, supervise: v.supervise, question: v.question, mayAsk: Boolean(process.stdin.isTTY), pictures: true, modelChoices, autoMerge: v.merge, autoSwitch: v.switch, security: true, findTests: true, maxTokens: Number(v['max-tokens']) || 0, record: recordOf(ids), skills: { chosen: (v.skill ?? []).map((x) => x.toLowerCase()) }, planOnly: v['plan-only'], yes: v.yes,
     idleMs: minutes * 60000, models: Object.fromEntries(ids.map((a) => [a, modelChoices[a] || v[`${a}-model`] === 'auto' ? undefined : v[`${a}-model`]])),
     efforts: Object.fromEntries(ids.map((a) => [a, v[`${a}-effort`]])), accounts,
   };

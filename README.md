@@ -106,6 +106,8 @@ A service that offers Claude's interface can run in Claude Code's program: use `
 
 ### Permissions
 
+A task keeps the permissions it started with. When you change them later, stop the task and press **Continue**: the app asks whether the new ones should count. This can only be done at the computer, not from your phone.
+
 The **Agents** page shows what each agent may do with files, commands and the internet, and lets you change it for every new task. To change it for one task only, open the agent's button on the **New task** page. That choice is not remembered, and follow-ups start without it.
 
 | Level | Claude, and services in its program | Codex |
@@ -146,6 +148,8 @@ Claude and Codex can have several accounts, each with its own settings folder. *
 
 When a limit is reached, the task pauses and keeps the work done so far. You can let another agent finish that part, wait for the reset, or stop that part. It does not jump to another account by itself, because OpenAI's terms forbid getting around rate limits.
 
+**When a plan is used up,** another agent of the task goes on by itself from the last commit, also at night. You are asked only when none is left. Switch this off in Options to be asked every time.
+
 ### Which agent is worth it
 
 The **Agents** page counts, for each agent, how many parts it did, how many failed, how often its work passed the first cross-check, how often you picked its version, and the time and tokens it needs for a part. The planner sees these numbers too, once an agent has done three parts, and gives work to the one that does better. Each task shows its own numbers under **Time and tokens**. Not every program reports its tokens.
@@ -169,6 +173,14 @@ A task too big for four parts, such as a whole product, is split into stages. Th
 
 If you turned on both starting without the plan and merging without asking, the stages follow each other with nobody looking, up to 12 of them. Set a token limit then.
 
+### Agents that go in circles
+
+When the same command fails five times without a commit in between, ten commands fail in a row, or nothing is committed for 250 steps, the agent is stopped before it uses up your plan. You choose whether another agent tries, or the same one in another way. Its commits are safe. Normal hard work stays far below these limits. A scheduled task gives the part to another agent once. You can switch this off in Options.
+
+### What it will probably use
+
+The plan shows about how many tokens each agent will need, before you start. It is a guess from the parts of your earlier tasks. After a few tasks the app also knows how much of your Claude or Codex plan that is, and warns you when it may reach a limit.
+
 ### Token limit
 
 Set **Ask me at this many million tokens** in **Options**, and the task pauses there and asks. You can go on for the same amount again, or stop and continue another day. It counts everything the agents read and write, including text they read again. Claude is stopped at its next commit. Codex, and most other programs, report their tokens only when a part ends, so a task can go over the limit by the size of one part. Each stage of a big task has its own limit.
@@ -187,6 +199,22 @@ You are asked when a part was sent back three times and is still not accepted, a
 It also works for finding things out, such as a code review or a security test of something you are allowed to test. Put the rules and the scope in the task: they are repeated to every agent. The agents write their findings to files, and the supervisor's report tells you which ones are confirmed. Agents need the **Commands and internet** level to reach a website.
 
 The supervisor only reads. It runs no commands except the ones you accepted in the plan, so work that needs trying out goes to an agent. Each check costs tokens, so this mode uses more than splitting the work. A token limit helps. Cross-checks and automatic fixes are off in this mode, because the supervisor does that work.
+
+### Merge finished parts early
+
+While others still work, **Merge finished parts** puts what is ready into your project. You do not have to wait for the slowest part. Work after which the build check failed is held back, and a password or key in it makes the app ask once more. The tests of everything together run at the end. **Undo merge** takes out all of it.
+
+### Quick security check
+
+Before you are asked to merge, the app searches the new code for keys, passwords, well-known unsafe patterns and new packages. That part runs on your computer. One agent also reads the changes for a moment. What is found is listed on the Result tab, and stops a merge without asking. It is a quick look, not a full audit. You can switch it off in Options.
+
+### While you were away
+
+When you come back to a task after five minutes or more, a short list says what happened: parts finished or sent back, limits reached, tests and commits. It is counted from the history, so it uses no tokens.
+
+### Live preview
+
+For web pages, new pictures of the page appear beside the agents after every finished part, on a computer and on a phone. They are made in a copy of their own, so nobody waits for them. They are pictures, so you cannot click in them. The project is started with the command in the plan, and ended again. You can switch this off in Options.
 
 ### Pictures of web pages
 
@@ -214,6 +242,10 @@ Each project has a short list of notes that every agent reads: what a supervisor
 
 Choose **Ask a question** above the task. One agent reads the project and answers, without changing anything or setting up git. It can run while a task works in the same project. From the answer you can ask more, or turn it into a task.
 
+### Explain my project
+
+**Explain this project to me**, under the task box, makes a page about a project: what it is, how to run it, how it works, and what each part does. One agent reads the files, and nothing is changed. You can ask more on the same page.
+
 ### Side chat
 
 **Side chat** on a task's page answers questions about that task while it runs or afterwards: how far it is, why something was done, what a file does. You can also type `/btw` and your question in any message box there. The agents do not see it, and their work goes on as if you had not asked. The one who answers can only read, and you choose who it is. Its tokens count towards your plan, but not towards the task's token limit.
@@ -230,6 +262,14 @@ Choose **Compare agents** above the task to give every agent the whole task. You
 
 ![Two versions of the same task, side by side](docs/compare.png)
 
+### Templates
+
+Save a task you start often, with its mode, agents, models and options, under **Templates** next to the task box. Choosing it fills in the form, and nothing starts before you say so. The folder, files and extra permissions are never part of a template.
+
+### Speak a task
+
+Press the microphone next to the task box and talk. Your browser turns your voice into text, and most browsers send the sound to their maker for this. It works in Chrome, Edge and Safari. Brave and Firefox do not offer it: there, press the Windows key and H.
+
 ### Line up tasks
 
 While a project is busy, **Add to queue** makes the next task wait. It starts when the one before it is done. For tasks that run on their own, turn on **Start without showing me the plan** and **Merge without asking when everything passes**. The second one needs a test command that you typed in, because found commands are not used when you skip the plan. It only merges when the tests pass and nothing is left open.
@@ -245,6 +285,7 @@ You can:
 - **Undo merge:** take a merged task out of your project again, as one new commit. Your later work stays. If it changed the same lines, nothing is touched and you are told.
 - **Try it:** run the result in its own window, before or after merging.
 - **Send to GitHub:** send a merged project, or open a pull request for work you kept separate. When your project has no repository yet, you choose whether the new one is private or public. This needs the [GitHub CLI](https://cli.github.com), and nothing is sent until you confirm.
+- **Fix failed tests on GitHub:** after you send a project, the task shows what GitHub's own tests say. When they fail, **Fix this** fills in the error as the next task. The GitHub button next to the task box finds them too.
 - **Start from a GitHub issue:** the button next to the paper clip lists the open issues of your project's repository. You always see the plan of such a task, because anybody can write an issue. Keep the result separate, then **Send to GitHub** opens a pull request that closes the issue.
 - Click the bell to get a notification when a task needs you.
 

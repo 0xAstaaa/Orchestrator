@@ -4,10 +4,12 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { callAgent } from './agents.mjs';
 import { builtIn, canPlan, canRunCommands } from './config.mjs';
-import { planSchema, REVIEW_SCHEMA, plannerPrompt, workerPrompt, reviewPrompt, resumePrompt, fixPrompt, clashPrompt, comparePlan, messagesText, editedPlan, planProblems, pathsOverlap, cleanPlan, newParts, ROUND_SCHEMA, roundPrompt, supervisePrompt, ANSWER_SCHEMA, cleanQuestions, picturesPrompt, questionPrompt, taskOf } from './plan.mjs';
+import { planSchema, REVIEW_SCHEMA, CHECK_SCHEMA, plannerPrompt, workerPrompt, reviewPrompt, resumePrompt, circlesText, fixPrompt, clashPrompt, comparePlan, messagesText, editedPlan, planProblems, pathsOverlap, cleanPlan, newParts, ROUND_SCHEMA, roundPrompt, supervisePrompt, ANSWER_SCHEMA, cleanQuestions, picturesPrompt, safetyPrompt, questionPrompt, explainPrompt, EXPLAIN_SCHEMA, taskOf } from './plan.mjs';
+import { watchForCircles } from './circles.mjs';
+import { quickScan } from './safety.mjs';
 import { openMemory } from './memory.mjs';
 import { takePictures } from './pictures.mjs';
-import { UserError, git, tryGit, inspectFolder, prepareFolder, freeBranch, addWorktree, reopenWorktree, commitAll, changedFiles, commitsSince, merge, checkIdentity, whoIsUser, readSettings, restoreSettings, ownCommits, clashMarks } from './git.mjs';
+import { UserError, git, tryGit, inspectFolder, prepareFolder, freeBranch, addWorktree, reopenWorktree, lookAt, commitAll, changedFiles, commitsSince, merge, checkIdentity, whoIsUser, readSettings, restoreSettings, ownCommits, clashMarks } from './git.mjs';
 import { levelOf } from './permissions.mjs';
 import { toolsHere } from './find.mjs';
 import { killLeftovers, run } from './proc.mjs';
@@ -29,6 +31,13 @@ const FIX_ROUNDS = 2;
 const SEND_BACKS = 3; // how often the supervisor returns a part before the user decides
 const ROUNDS = 5; // how often it hands out more work before the user decides
 
+const cleanPage = (d) => {
+  const text = (v, n = 4000) => String(v ?? '').trim().slice(0, n), lines = (v, n) => (Array.isArray(v) ? v : []).map((x) => text(x, 600)).filter(Boolean).slice(0, n);
+  const list = (v, keys, n) => (Array.isArray(v) ? v : []).map((x) => Object.fromEntries(keys.map((k) => [k, text(x?.[k], 1000)]))).filter((x) => x[keys[0]] || x[keys[1]]).slice(0, n);
+  return { summary: text(d.summary), how: text(d.how_it_works, 8000), parts: list(d.parts, ['name', 'path', 'does'], 12), run: list(d.run, ['what', 'command'], 12), first: lines(d.read_first, 5), care: lines(d.watch_out, 6) };
+};
+/** The same page as plain text, for follow-ups and the side chat. */
+const pageText = (p) => [p.summary, p.how, p.parts.map((x) => `- ${x.name} (${x.path}): ${x.does}`).join('\n'), p.run.map((x) => `- ${x.what}: ${x.command}`).join('\n'), p.first.length && `Read first: ${p.first.join(', ')}`, p.care.map((x) => `- ${x}`).join('\n')].filter(Boolean).join('\n\n');
 /** What the user wrote on lines of the result. */
 const cleanComments = (given) => given.slice(0, 50).map((c) => ({ file: String(c?.file ?? '').slice(0, 500), line: Number(c?.line) || 0, side: c?.side === 'old' ? 'old' : 'new', code: String(c?.code ?? '').trim().slice(0, 300), text: String(c?.text ?? '').trim().slice(0, 4000), remember: c?.remember === true })).filter((c) => c.text);
 /** Parts of a plan that failed, or never started because of that. */
@@ -78,11 +87,15 @@ function storyOf(runId, home, brought = []) {
  *       mayAsk (the planner may ask the user up to three things before it plans), modelChoices { agent: models } (the planner chooses a model per part),
  *       pictures (take pictures of the finished page, when the plan names one), what is learned about the project is kept in memory.json,
  *       findTests (use the commands the planner suggests, once the user has seen them), maxTokens (ask before a task uses more),
+ *       autoSwitch (at a usage limit another agent goes on by itself, and ask() hears of it only when nobody is left),
+ *       circles (stop an agent that goes in circles, and ask; true, or its limits),
+ *       explain (with question: a page about the project instead of an answer), preview (pictures of the page after each finished part),
+ *       security (a quick look for keys, unsafe code and new packages in the result),
  *       record (what the planner should know about earlier results), stage { n, whole } (this run is one stage of a bigger task),
  *       timeoutMs (the most one agent may work on a part), idleMs (how long it may be silent),
- * Everything that happens is sent to emit() and saved in events.jsonl. Questions have the kind git, plan, merge, pick, limit, unfinished, budget, rejected (a part the supervisor did not accept), rounds or questions.
+ * Everything that happens is sent to emit() and saved in events.jsonl. Questions have the kind git, plan, merge, pick, limit, unfinished, stuck (it went in circles), budget, rejected (a part the supervisor did not accept), rounds or questions.
  * For merge ask() may answer { comments: [{ file, line, side, code, text, remember }] } to have those changed first; for questions { answers: [text] } or false.
- * ask() answers yes or no; for plan it may also answer { plan } (edited) or { change } (a wish for another plan); for pick it answers the id of a part; for unfinished it answers 'again', { to: agent id } or false (go on without the part); for rejected it answers 'again', 'use' or false (leave it out); for limit it answers { to: agent id }, 'other' (any other agent takes over), 'wait' or false.
+ * ask() answers yes or no; for plan it may also answer { plan } (edited) or { change } (a wish for another plan); for pick it answers the id of a part; for unfinished and stuck it answers 'again', { to: agent id } or false (go on without the part); for rejected it answers 'again', 'use' or false (leave it out); for limit it answers { to: agent id }, 'other' (any other agent takes over), 'wait' or false.
  * Returns { status, runId, plan, results, error }.
  * Status: planned | declined | failed | conflict | kept | merged | reported (nothing to merge, only a report) | stopped
  */
@@ -154,7 +167,7 @@ export async function orchestrate(opts) {
     checkpoint();
     const { n: id } = emit({ type: 'ask', kind, ...extra });
     const reply = await opts.ask(kind, id, extra);
-    const yes = kind === 'limit' ? (reply === 'wait' ? 'wait' : ids.includes(reply?.to) ? reply : reply === 'other') : kind === 'rejected' ? ['again', 'use'].includes(reply) && reply : kind === 'unfinished' ? (reply === 'again' || ids.includes(reply?.to)) && reply : kind === 'pick' ? extra.options.includes(reply) && reply
+    const yes = kind === 'limit' ? (reply === 'wait' ? 'wait' : ids.includes(reply?.to) ? reply : reply === 'other') : kind === 'rejected' ? ['again', 'use'].includes(reply) && reply : ['unfinished', 'stuck'].includes(kind) ? (reply === 'again' || ids.includes(reply?.to)) && reply : kind === 'pick' ? extra.options.includes(reply) && reply
       : kind === 'questions' ? Array.isArray(reply?.answers) && { answers: reply.answers.map((a) => String(a ?? '').trim().slice(0, 1000)) }
         : kind === 'merge' && Array.isArray(reply?.comments) && reply.comments.length ? { comments: cleanComments(reply.comments) } : Boolean(reply);
     checkpoint();
@@ -178,6 +191,9 @@ export async function orchestrate(opts) {
       checkpoint();
     }
   };
+  const limited = new Map(); // agent -> until when its plan is used up
+  const usedUp = (id) => (limited.get(id) ?? 0) > Date.now();
+  const watches = new Map(), stuck = new Map(); // lane -> who looks for circles, and what it found
   let calls = 0;
   const callOnce = async (agent, lane, o) => {
     await withinBudget();
@@ -185,7 +201,13 @@ export async function orchestrate(opts) {
     if (o.tree || lane === 'supervisor') stoppers.set(lane, own);
     const { partModel, ...words } = o, chosen = partModel?.agent === agent ? partModel : undefined; // chosen for one agent, so nobody else gets it
     const r = await callAgent(defOf(agent), {
-    command: bins[agent], author, model: chosen?.id ?? models[agent], effort: chosen?.efforts && !chosen.efforts.includes(efforts[agent]) ? undefined : efforts[agent], env: accounts[agent]?.env, timeoutMs, idleMs, workDir, signal: AbortSignal.any([signal, own.signal]), spending: (n) => running.set(id, n), act: (a) => emit({ type: 'act', lane, agent, ...a }), ...words,
+    command: bins[agent], author, model: chosen?.id ?? models[agent], effort: chosen?.efforts && !chosen.efforts.includes(efforts[agent]) ? undefined : efforts[agent], env: accounts[agent]?.env, timeoutMs, idleMs, workDir, signal: AbortSignal.any([signal, own.signal]), spending: (n) => running.set(id, n), act: (a) => {
+      emit({ type: 'act', lane, agent, ...a });
+      if (!opts.circles || !o.tree || stuck.has(lane) || own.signal.aborted) return;
+      if (!watches.has(lane)) watches.set(lane, watchForCircles(opts.circles === true ? undefined : opts.circles));
+      const why = watches.get(lane).step(a);
+      if (why) { stuck.set(lane, why); own.abort(); } // its commits are safe, and the rest stays in its copy
+    }, ...words,
     });
     if (o.tree && settings) {
       putBack = putBack.then(() => restoreSettings(folder.root, settings)).then((changed) => {
@@ -196,6 +218,7 @@ export async function orchestrate(opts) {
     const counted = r.usage ? r.usage.input + r.usage.output : running.get(id) ?? 0;
     running.delete(id);
     if (stoppers.get(lane) === own) stoppers.delete(lane);
+    if (r.limit) limited.set(agent, r.resetsAt > Date.now() ? r.resetsAt : Date.now() + 3600000); else if (r.ok) limited.delete(agent);
     used += counted;
     emit({ type: 'usage', lane, agent, kind: lane === 'plan' ? 'plan' : o.schema ? 'check' : 'work', ms: r.ms, ...(r.usage ?? (counted ? { input: counted, output: 0 } : {})) });
     return own.signal.aborted && !signal.aborted ? { ...r, ok: false, overBudget: true } : r;
@@ -226,8 +249,9 @@ export async function orchestrate(opts) {
 
   /** Like callOnce, but when a plan's allowance runs out it asks what to do instead of failing. */
   const doing = new Map(); // lane -> the agent working on it now
+  const rounds = new Map(); // lane -> how often it went in circles
   const wantedFor = new Map(); // lane -> the agent the user wants to go on with it
-  const handOver = (lane, agent) => { if (lane === 'supervisor') { boss = agent; save({ boss }); } else if (info.lanes[lane]) saveLane(lane, { agent }); emit({ type: 'handover', lane, agent }); };
+  const handOver = (lane, agent, extra) => { if (lane === 'supervisor') { boss = agent; save({ boss }); } else if (info.lanes[lane]) saveLane(lane, { agent }); emit({ type: 'handover', lane, agent, ...extra }); };
   const call = async (first, lane, o) => {
     let agent = ids.includes(first) ? first : ids[0], prompt = o.tree ? withMessages(o.prompt, lane) : o.prompt;
     // How to commit differs between agents, so the instructions are written for the one who gets them.
@@ -240,6 +264,19 @@ export async function orchestrate(opts) {
       }
       doing.set(lane, agent);
       const r = await callOnce(agent, lane, { ...o, prompt });
+      const why = stuck.get(lane);
+      stuck.delete(lane);
+      if (why && !r.ok && !signal.aborted && !wantedFor.has(lane)) {
+        await o.committed?.();
+        const able = compare ? [] : others(agent).filter((id) => !usedUp(id) && !(/^clash-/.test(lane) && defOf(id).sandbox)), times = (rounds.get(lane) ?? 0) + 1;
+        rounds.set(lane, times);
+        const choice = await ask('stuck', { lane, agent, title: [...plan?.subtasks ?? [], ...fixes].find((s) => s.id === lane)?.title ?? lane, why, times, others: able });
+        if (!choice) return { ...r, agent, limit: true, error: 'it went in circles' }; // the user has just decided
+        if (choice === 'again') watches.get(lane).allow(); else { watches.get(lane).progress(); if (choice.to !== agent) { agent = choice.to; handOver(lane, agent); } }
+        goOn();
+        prompt += circlesText(why);
+        continue;
+      }
       if (!r.ok && !signal.aborted && (wantedFor.has(lane) || r.overBudget)) { // stopped for another agent, or right after a commit because of the token limit
         await o.committed?.();
         goOn();
@@ -247,7 +284,15 @@ export async function orchestrate(opts) {
       }
       if (r.ok || !r.limit || signal?.aborted) return { ...r, agent };
       await o.committed?.(); // show its last commits before anyone else continues
-      const choice = await ask('limit', { lane, agent, account: accounts[agent]?.name, resetsAt: r.resetsAt, others: others(agent).filter((id) => o.tree || canPlan(defOf(id))) });
+      const able = others(agent).filter((id) => (o.tree || canPlan(defOf(id))) && !(opts.autoSwitch && (usedUp(id) || (/^clash-/.test(lane) && defOf(id).sandbox))));
+      if (opts.autoSwitch && able.length) {
+        const from = agent;
+        [agent] = able;
+        handOver(lane, agent, { limitOf: from, resetsAt: r.resetsAt });
+        goOn();
+        continue;
+      }
+      const choice = await ask('limit', { lane, agent, account: accounts[agent]?.name, resetsAt: r.resetsAt, others: able });
       if (!choice) return { ...r, agent };
       if (choice !== 'wait') {
         agent = choice.to ?? others(agent)[0] ?? agent;
@@ -256,6 +301,7 @@ export async function orchestrate(opts) {
         const until = r.resetsAt && r.resetsAt > Date.now() ? r.resetsAt + 60000 : Date.now();
         emit({ type: 'pause', lane, agent, until });
         await pause(until);
+        limited.delete(agent);
         checkpoint();
         emit({ type: 'handover', lane, agent });
       }
@@ -325,8 +371,9 @@ export async function orchestrate(opts) {
   const skills = listSkills({ home, root: folder.root, userHome: opts.userHome, agents });
   const wanted = (opts.skills?.chosen ?? []).filter((id) => skills.some((s) => s.id === id));
   const offered = opts.skills?.auto ? skills : skills.filter((s) => wanted.includes(s.id));
+  let closePreview = async () => {};
   try {
-    return await steps();
+    return await steps().finally(() => closePreview());
   } catch (e) {
     if (signal?.aborted) return finish('stopped');
     if (!(e instanceof UserError)) fs.writeFileSync(path.join(workDir, 'error.log'), String(e.stack));
@@ -365,20 +412,21 @@ export async function orchestrate(opts) {
   async function steps() {
     if (resume) {
       await killLeftovers(runId);
-      emit({ type: 'resume' });
+      emit({ type: 'resume', permissions: Object.fromEntries(agents.map((a) => [a.id, levelOf(a)])) });
     } else {
-      emit({ type: 'run', runId, task, root: folder.root, branch: folder.branch, planner, folder: folder.state, test: opts.test ?? '', stage: info.stage && { n: info.stage.n }, maxTokens, review: Boolean(opts.review) && !supervise, fix: Boolean(opts.fix), compare, supervise, question: Boolean(opts.question), findTests: Boolean(opts.findTests), pictures: Boolean(opts.pictures), issue: opts.issue, files: files.map((f) => f.name),
+      emit({ type: 'run', runId, task, root: folder.root, branch: folder.branch, planner, folder: folder.state, test: opts.test ?? '', stage: info.stage && { n: info.stage.n }, maxTokens, review: Boolean(opts.review) && !supervise, fix: Boolean(opts.fix), compare, supervise, question: Boolean(opts.question), findTests: Boolean(opts.findTests), pictures: Boolean(opts.pictures), preview: Boolean(opts.preview), explain: opts.explain ? true : undefined, issue: opts.issue, files: files.map((f) => f.name),
         parent: parent && { id: parent.runId, task: parent.task },
         using: Object.fromEntries(ids.map((a) => [a, { account: accounts[a]?.name, model: models[a] ?? (opts.modelChoices?.[a] ? 'a model per part' : undefined), effort: efforts[a], permissions: levelOf(defOf(a)) }])) });
     }
     if (opts.question) { // only reading: no git, no copies, nothing to merge
       status('answering');
       const open = parent?.status === 'kept' && path.join(home, 'runs', parent.runId, 'merged');
-      const r = await call(planner, 'plan', { cwd: open && fs.existsSync(open) ? open : folder.root, prompt: questionPrompt(task, { before: parent ? storyOf(parent.runId, home) : '', files, lessons: lessons() }), files, readable: files.length ? [filesDir] : [], schema: ANSWER_SCHEMA, name: 'question' });
+      const r = await call(planner, 'plan', { cwd: open && fs.existsSync(open) ? open : folder.root, prompt: opts.explain ? explainPrompt({ lessons: lessons() }) : questionPrompt(task, { before: parent ? storyOf(parent.runId, home) : '', files, lessons: lessons() }), files, readable: files.length ? [filesDir] : [], schema: opts.explain ? EXPLAIN_SCHEMA : ANSWER_SCHEMA, name: 'question' });
       checkpoint();
       if (!r.ok) throw new UserError(`${nameOf(r.agent)} could not answer: ${r.error}`);
-      save({ said: String(r.data.answer ?? '').trim() });
-      emit({ type: 'said', by: r.agent, text: info.said });
+      const page = opts.explain ? cleanPage(r.data) : undefined;
+      save({ said: page ? pageText(page) : String(r.data.answer ?? '').trim() });
+      emit({ type: 'said', by: r.agent, text: info.said, ...(page ? { page } : {}) });
       return finish('reported');
     }
     author = info.author ?? await whoIsUser(folder.state === 'new' ? os.homedir() : folder.root, author); // before any work is done
@@ -504,7 +552,7 @@ export async function orchestrate(opts) {
     /** The user's own commands, or the planner's, which the user has seen in the plan. Those may not fit yet, so a failing setup is no error. */
     const shownPlan = !opts.yes && !compare;
     const cmds = info.commands ?? { ...(opts.findTests && shownPlan ? { setup: opts.setup || plan.setup_command, softSetup: !opts.setup, check: plan.check_command, test: opts.test || plan.test_command } : { setup: opts.setup, test: opts.test }),
-      ...(opts.pictures && shownPlan && plan.page_url ? { start: plan.run_command, page: plan.page_url } : {}) };
+      ...((opts.pictures || opts.preview) && shownPlan && plan.page_url ? { start: plan.run_command, page: plan.page_url } : {}) };
     save({ commands: cmds });
     emit({ type: 'commands', setup: cmds.setup || '', check: cmds.check || '', test: cmds.test || '', start: cmds.start || '', page: cmds.page || '' });
     /** Drop what a command left behind in a copy, except files git ignores, such as installed packages. */
@@ -554,6 +602,7 @@ export async function orchestrate(opts) {
         if (!cmds.softSetup && await git(tree.dir, 'status', '--porcelain')) return lane('failed', { error: 'the setup command left files that .gitignore does not cover' });
         saveLane(sub.id, { setup: true });
       }
+      watches.delete(sub.id);
       let last = info.lanes[sub.id].shown ?? tree.base, queue = Promise.resolve();
       const showCommits = () => {
         queue = queue.then(async () => {
@@ -563,6 +612,7 @@ export async function orchestrate(opts) {
             last = c.hash;
             emit({ type: 'commit', lane: sub.id, agent: doing.get(sub.id) ?? sub.agent, parent, ...c, files });
             saveLane(sub.id, { shown: last });
+            watches.get(sub.id)?.progress();
             if (tooMuch()) stoppers.get(sub.id)?.abort(); // its work so far is safe now
           }
         }).catch((e) => emit({ type: 'note', text: `Could not read the commits of ${sub.title}: ${e.message}` }));
@@ -696,9 +746,9 @@ export async function orchestrate(opts) {
           }
           const tests = await tryOut(tree.dir, s.id);
           const diff = await git(tree.dir, 'diff', '--no-ext-diff', '--no-textconv', tree.base, 'HEAD');
-          const v = await askBoss(`Checking \u201c${s.title}\u201d`, supervisePrompt({ task: taskOf(info), lessons: lessons(), plan, sub: s, agent: result.agent, summary: result.summary, diff, tests, earlier: feedback, board: board() }), REVIEW_SCHEMA, tree.dir);
+          const v = await askBoss(`Checking \u201c${s.title}\u201d`, supervisePrompt({ task: taskOf(info), agents, lessons: lessons(), plan, sub: s, agent: result.agent, summary: result.summary, diff, tests, earlier: feedback, board: board() }), CHECK_SCHEMA(ids), tree.dir);
           const issues = (v.issues ?? []).map((i) => String(i).trim()).filter(Boolean);
-          return v.verdict === 'good' || !issues.length && v.verdict !== 'needs_changes' ? { good: true, issues: [] } : { good: false, issues: issues.length ? issues : ['The supervisor did not accept this, but gave no reason. Check your work against what was asked.'] };
+          return v.verdict === 'good' || !issues.length && v.verdict !== 'needs_changes' ? { good: true, issues: [] } : { good: false, to: ids.includes(v.give_to) ? v.give_to : result.agent, issues: issues.length ? issues : ['The supervisor did not accept this, but gave no reason. Check your work against what was asked.'] };
         });
         emit({ type: 'review', lane: s.id, by: boss, supervisor: true, state: 'done', verdict: verdict.good ? 'good' : 'needs_changes', issues: verdict.issues });
         if (verdict.good) { saveLane(s.id, { accepted: true }); return; }
@@ -716,17 +766,18 @@ export async function orchestrate(opts) {
           }
           allowed = returns + SEND_BACKS;
         }
-        saveLane(s.id, { status: 'working', returns: returns + 1, feedback: words, asked: allowed });
+        if (verdict.to !== result.agent) emit({ type: 'handover', lane: s.id, agent: verdict.to, by: boss });
+        saveLane(s.id, { status: 'working', agent: verdict.to, returns: returns + 1, feedback: words, asked: allowed });
         results.delete(s.id);
         closed.delete(s.id);
-        await workOn({ ...s, agent: result.agent, feedback: words }, tree, false);
+        await workOn({ ...s, agent: verdict.to, feedback: words }, tree, false);
         checkpoint();
       }
     };
 
     /** Whether the combined work still builds, before other parts start from it. One try to repair it. */
     const buildCheck = async (s) => {
-      if (!cmds.check || supervise) return; // the supervisor tests every part itself
+      if (!cmds.check || supervise) return true; // the supervisor tests every part itself
       for (let round = 0; ; round++) {
         await setUpMerged();
         emit({ type: 'check', lane: s.id, command: cmds.check, state: 'running' });
@@ -735,10 +786,10 @@ export async function orchestrate(opts) {
         await tidy(merged.dir);
         const output = (t.stdout + t.stderr).slice(-4000);
         emit({ type: 'check', lane: s.id, command: cmds.check, state: t.code ? 'failed' : 'passed', output });
-        if (!t.code) return;
+        if (!t.code) return true;
         if (!opts.fix || round || !(await repair({ test: { command: cmds.check, output }, issues: [] }, 'Fix the build')).done) {
           emit({ type: 'note', text: `The build check still fails after \u201c${s.title}\u201d. The next parts start anyway, and the tests at the end look again.` });
-          return;
+          return false;
         }
       }
     };
@@ -768,6 +819,77 @@ export async function orchestrate(opts) {
     const settled = new Map([...results.keys()].map((id) => [id, stateOf(id)]));
     const busyWith = new Map();
     let clash, failure;
+    // Finished parts can go into the project while others still work. `good` is the newest combined work that may.
+    let good = await git(merged.dir, 'rev-parse', 'HEAD'), sound = true, early = !compare, merging = null;
+    const taken = () => info.early ?? []; // what went in before the end: [{ from, to }]
+    /** Everything this task changed, without what the user did in between. */
+    const spans = async () => [...taken(), { from: repo.head, to: await git(merged.dir, 'rev-parse', 'HEAD') }].filter((x) => x.from !== x.to);
+    const diffOf = async (list) => (await Promise.all(list.map((x) => git(repo.root, 'diff', '--no-ext-diff', '--no-textconv', '--no-color', x.from, x.to)))).join('\n');
+    const within = async (a, b) => (await tryGit(repo.root, 'merge-base', '--is-ancestor', a, b)).code === 0;
+    const readyParts = async () => {
+      const list = [];
+      for (const s of plan.subtasks) {
+        const l = info.lanes[s.id];
+        if (l?.merged && l.tree && await within(l.tree.branch, good) && !(await within(l.tree.branch, repo.head))) list.push({ id: s.id, title: s.title });
+      }
+      return list;
+    };
+    /* Pictures of the page as it is so far, made in a copy of its own, so nobody waits for them. */
+    const lookout = path.join(workDir, 'preview'), curtain = new AbortController();
+    let viewing = null, stale = false, shownAt = null, setFor = null;
+    const showPreview = () => {
+      if (!opts.preview || compare || !cmds.page || curtain.signal.aborted) return;
+      stale = true;
+      viewing ??= (async () => {
+        const stop = AbortSignal.any([signal, curtain.signal]), keep = ['node_modules', '.venv', 'venv', 'vendor', 'target'];
+        while (stale && !stop.aborted) {
+          stale = false;
+          const at = good;
+          if (at === shownAt || at === repo.head && !taken().length) continue;
+          try {
+            save({ trees: [...new Set([...info.trees, lookout])] });
+            await lookAt(repo.root, lookout, at, keep);
+            const needs = await git(lookout, 'ls-files', '-s', '--', ...NEEDS);
+            if (cmds.setup && needs !== setFor) {
+              await run(cmds.setup, [], { cwd: lookout, shell: true, timeoutMs: commandMs, signal: stop, logFile: path.join(workDir, 'preview.setup.log') });
+              if (stop.aborted) return;
+              setFor = needs;
+            }
+            const p = await takePictures({ dir: lookout, page: cmds.page, command: cmds.start, out: picturesDir, mark: at.slice(0, 8), signal: stop, readyMs: 45000 });
+            if (stop.aborted) return;
+            shownAt = at;
+            emit({ type: 'preview', state: 'done', pictures: p.pictures.map(({ path: _, ...x }) => x), parts: plan.subtasks.filter((s) => info.lanes[s.id]?.merged).map((s) => s.title) });
+          } catch (e) {
+            if (stop.aborted) return;
+            emit({ type: 'preview', state: 'failed', error: (e instanceof UserError ? e.message : `The page could not be shown: ${e.message}`).replace(/^No pictures: /, '').slice(0, 500) });
+          }
+        }
+      })().finally(() => { viewing = null; });
+    };
+    closePreview = async () => { curtain.abort(); await viewing?.catch(() => {}); };
+    const tellReady = async () => { if (early) emit({ type: 'ready', parts: good === repo.head ? [] : await readyParts() }); };
+    if (good !== repo.head) await tellReady();
+    /** Merge what is finished now. With a key in it, only when the user is `sure`. */
+    if (opts.control) opts.control.mergeEarly = async (sure) => {
+      if (merging) throw new UserError('This is being done already.');
+      if (!early || signal.aborted) throw new UserError('This works only while agents are building. You are asked to merge at the end.');
+      merging = (async () => {
+        const from = repo.head, to = good, parts = await readyParts();
+        if (from === to || !parts.length) throw new UserError('No other part is finished yet.');
+        const keys = quickScan(await diffOf([{ from, to }])).filter((x) => x.kind === 'key');
+        if (keys.length && !sure) return { keys };
+        if ((await tryGit(repo.root, 'symbolic-ref', '--short', 'HEAD')).stdout.trim() !== repo.branch || await git(repo.root, 'rev-parse', 'HEAD') !== from) throw new UserError('New commits or another branch appeared in your project since this task started, so nothing was merged. The agents go on.');
+        const m = await tryGit(repo.root, 'merge', '--ff-only', '-q', to);
+        if (m.code !== 0) throw new UserError('Nothing was merged, because you have unsaved changes in some of the same files. Undo or commit them first. The agents go on.');
+        repo.head = to;
+        save({ early: [...taken(), { from, to }] });
+        emit({ type: 'early', from, to, parts, branch: repo.branch, files: await changedFiles(repo.root, from, to) });
+        await tellReady();
+        return { parts };
+      })().finally(() => { merging = null; });
+      return merging;
+    };
+    const lastEarly = async () => { await closePreview(); early = false; await merging?.catch(() => {}); }; // from here on the user is asked about everything that is left
     const doPart = async (s) => {
       const before = resume && info.lanes[s.id];
       const [tree, again] = await inTurn(async () => {
@@ -784,7 +906,8 @@ export async function orchestrate(opts) {
       if (!compare && results.get(s.id).status === 'done') await inTurn(async () => {
         const error = await bringIn(s);
         if (error) { clash ??= error; return; }
-        if (plan.subtasks.some((x) => x.depends_on.includes(s.id) && !settled.has(x.id))) await buildCheck(s);
+        if (plan.subtasks.some((x) => x.depends_on.includes(s.id) && !settled.has(x.id))) sound = await buildCheck(s);
+        if (sound) { good = await git(merged.dir, 'rev-parse', 'HEAD'); await tellReady(); showPreview(); }
         if (info.status !== 'working' && settled.size + 1 < plan.subtasks.length) status('working');
       });
       settled.set(s.id, stateOf(s.id));
@@ -793,7 +916,7 @@ export async function orchestrate(opts) {
       if (settled.size < plan.subtasks.length) status('working');
       // A check that was cut off is done again before anything builds on it.
       const checkAgain = resume && !compare && plan.subtasks.findLast((s) => settled.get(s.id) === 'done' && plan.subtasks.some((x) => x.depends_on.includes(s.id) && !settled.has(x.id) && !info.lanes[x.id]?.tree));
-      if (checkAgain) await buildCheck(checkAgain);
+      if (checkAgain) sound = await buildCheck(checkAgain);
       while (settled.size < plan.subtasks.length && !signal.aborted) {
         const open = plan.subtasks.filter((s) => !settled.has(s.id) && !busyWith.has(s.id));
         for (const s of clash || failure ? [] : open) {
@@ -822,7 +945,7 @@ export async function orchestrate(opts) {
     let photos;
     const canSee = (id) => ['claude', 'codex'].includes(defOf(id).engine) && !defOf(id).key; // other services may not take pictures
     const photograph = async () => {
-      if (!cmds.page) return { pictures: [], problems: [] };
+      if (!cmds.page || !opts.pictures) return { pictures: [], problems: [] };
       const head = await git(merged.dir, 'rev-parse', 'HEAD');
       if (photos?.head === head) return photos;
       photos = { head, pictures: [], problems: [] };
@@ -857,7 +980,7 @@ export async function orchestrate(opts) {
       const { rounds = 1, allowed = ROUNDS } = info.supervised ?? {};
       const next = await bossTurn(async () => {
         const tests = await tryAll(), seen = await photograph();
-        const changed = (await changedFiles(repo.root, repo.head, merged.branch)).map((f) => f.path);
+        const changed = [...new Set((await Promise.all((await spans()).map((x) => changedFiles(repo.root, x.from, x.to)))).flat().map((f) => f.path))];
         for (let problems, attempt = 1; ; attempt++) {
           const v = await askBoss('Looking at everything together', roundPrompt({ task: taskOf(info), models: opts.modelChoices, pictures: picturesText(seen), plan, agents, supervisor: boss, files: changed, tests, board: board(), round: rounds, left: allowed - rounds, problems, offered }), ROUND_SCHEMA(ids), merged.dir, canSee(boss) ? seen.pictures : []);
           const report = String(v.report ?? '').trim().slice(0, 20000);
@@ -886,6 +1009,7 @@ export async function orchestrate(opts) {
       if (clash) return finish('conflict', { error: clash });
     }
 
+    await lastEarly();
     if (compare && !info.picked) {
       const options = [];
       for (const s of plan.subtasks) {
@@ -924,7 +1048,7 @@ export async function orchestrate(opts) {
     const partsLeft = all.some((r) => ['failed', 'skipped'].includes(r.status));
     const doubts = [open && 'The supervisor wanted to go on, but you ended it here.', all.some((r) => info.lanes[r.id]?.overruled) && 'You used work the supervisor had not accepted.'];
     // A task that only found something out has nothing to merge. Its result is the report.
-    if (supervise && await git(merged.dir, 'rev-parse', 'HEAD') === repo.head && all.some((r) => r.status === 'no-changes')) {
+    if (supervise && !taken().length && await git(merged.dir, 'rev-parse', 'HEAD') === repo.head && all.some((r) => r.status === 'no-changes')) {
       emit({ type: 'changes', from: repo.head, to: repo.head, branch: merged.branch, files: [], warnings: [partsLeft && 'Some parts did not finish.', ...doubts].filter(Boolean), issues: [], report });
       const busy = await removeTrees(repo.root, info.trees);
       await tryGit(repo.root, 'branch', '-q', '-D', merged.branch);
@@ -981,6 +1105,24 @@ export async function orchestrate(opts) {
       return found;
     };
 
+    /** One quick look at everything that was added: a search for known patterns, and one short read by an agent. It never repairs anything by itself. */
+    const lookForRisks = async () => {
+      if (!opts.security) return;
+      const list = await spans();
+      if (!list.length) { save({ safety: null }); return; }
+      emit({ type: 'safety', state: 'running' });
+      const diff = await diffOf(list), found = quickScan(diff);
+      const eye = [planner, ...ids].find((id) => id && canPlan(defOf(id)) && !usedUp(id));
+      let issues = [], error = eye ? undefined : 'no agent was free to read it';
+      if (eye) {
+        const v = await callOnce(eye, 'safety', { cwd: merged.dir, prompt: safetyPrompt({ task: taskOf(info), diff }), schema: REVIEW_SCHEMA, name: 'safety', effort: 'low', timeoutMs: Math.min(timeoutMs, 4 * 60000) });
+        checkpoint();
+        await tidy(merged.dir);
+        if (v.ok) issues = (v.data.issues ?? []).map((i) => String(i).trim().slice(0, 600)).filter(Boolean).slice(0, 8); else error = v.error;
+      }
+      save({ safety: { found, issues, error, by: eye } });
+      emit({ type: 'safety', state: 'done', ...info.safety });
+    };
     if (!info.checked || newer) {
       let found = await check(finished.map((r) => ({ sub: plan.subtasks.find((s) => s.id === r.id), result: r })));
       for (let round = 1; opts.fix && !supervise && round <= FIX_ROUNDS && (found.test || found.issues.length); round++) {
@@ -991,6 +1133,7 @@ export async function orchestrate(opts) {
         if (!done) break; // the open problems are listed below
         found = await check([{ sub, result }]);
       }
+      await lookForRisks();
       conclude(found);
     }
     function conclude(found) {
@@ -1000,6 +1143,9 @@ export async function orchestrate(opts) {
         found.test && 'The tests failed.',
         found.issues.length && 'The cross-check found problems.',
         found.unread && 'The cross-check could not read everything.',
+        info.safety?.found.some((x) => x.kind === 'key') && 'A password or key may be in the code.',
+        (info.safety?.issues.length || info.safety?.found.some((x) => x.kind === 'code')) && 'The security check found something.',
+        info.safety?.error && 'The security check was not completed.',
         !cmds.test && 'No tests were run.',
       ].filter(Boolean) } });
     }
@@ -1020,6 +1166,7 @@ export async function orchestrate(opts) {
       if (error) return error;
       if (done) {
         const found = await check([{ sub, result }]);
+        await lookForRisks();
         conclude({ ...found, issues: [...new Set([...info.checked.issues, ...found.issues])] }); // what was open before stays listed
       } else emit({ type: 'note', text: `Your comments changed nothing. ${nameOf(result.agent)}: ${(result.summary || result.error || 'no reason given').slice(0, 1500)}` });
       save({ comments: null });
@@ -1029,8 +1176,10 @@ export async function orchestrate(opts) {
     };
     // Only a test that passed, with nothing else left open, speaks for itself.
     const alone = opts.autoMerge && cmds.test && !info.checked.warnings.length;
-    if (!alone) status('approve-merge');
+    const allIn = async () => taken().length > 0 && !info.comments && await git(merged.dir, 'rev-parse', 'HEAD') === repo.head;
+    if (!alone && !(await allIn())) status('approve-merge');
     for (;;) {
+      if (await allIn()) break; // the last part went in early, and nothing was added since
       if (!alone) {
         const reply = info.comments ? { comments: info.comments } : await ask('merge', { branch: repo.branch });
         if (!reply) return finish('kept', { branch: merged.branch });
@@ -1073,14 +1222,14 @@ async function removeTrees(root, trees) {
  */
 export async function undoMerge(runId, home = defaultHome(), author) {
   const info = readRun(runId, home), workDir = path.join(home, 'runs', runId), events = eventsOf(workDir);
-  if (info.status !== 'merged') throw new UserError('This task is not merged.');
+  if (info.status !== 'merged' && !info.early?.length || info.status === 'undone') throw new UserError('This task is not merged.');
   const folder = await inspectFolder(info.root);
   if (folder.state !== 'ready') throw new UserError('Your project has unsaved changes. Commit them first, then undo the merge.');
   if (info.branch && folder.branch !== info.branch) throw new UserError(`This task was merged into ${info.branch}, but your project is on ${folder.branch}. Switch back first.`);
   // A task whose rest was finished later was merged more than once.
   const merges = [];
   let last;
-  for (const e of events) { if (e.type === 'changes') last = e; if (e.type === 'status' && e.status === 'merged' && last) { merges.unshift(last); last = undefined; } }
+  for (const e of events) { if (e.type === 'early') merges.unshift(e); if (e.type === 'changes') last = e; if (e.type === 'status' && e.status === 'merged' && last) { merges.unshift(last); last = undefined; } }
   if (!merges.length || (await tryGit(folder.root, 'merge-base', '--is-ancestor', merges[0].to, 'HEAD')).code !== 0) throw new UserError('This work is no longer in your project, so there is nothing to undo.');
   const patch = path.join(workDir, 'undo.patch');
   try {

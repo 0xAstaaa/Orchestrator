@@ -111,7 +111,7 @@ export function jsonIn(text) {
  */
 export function makeReader(engine, { cwd, act, committed, hideJson }) {
   const rel = (p) => { const r = path.relative(cwd, path.resolve(cwd, String(p ?? ''))); return (r && !r.startsWith('..') ? r : String(p ?? '')).replace(/\\/g, '/'); };
-  const commits = new Set();
+  const commits = new Set(), shell = new Map(); // running commands of Claude: id -> what was typed
   const say = (text) => { const t = String(text ?? '').trim(); if (t && !(hideJson && t.startsWith('{'))) act({ kind: 'say', text: clip(t) }); };
 
   /** Claude's own notes about a refused or missed step are written for Claude. Say in a few words what matters to a person. */
@@ -132,10 +132,15 @@ export function makeReader(engine, { cwd, act, committed, hideJson }) {
         else if (b.name === 'Glob' || b.name === 'Grep') act({ kind: 'search', text: `${i.pattern ?? ''}${i.path ? ` in ${rel(i.path)}` : i.glob ? ` in ${i.glob}` : ''}` });
         else if (b.name === 'Edit') act({ kind: 'edit', text: rel(i.file_path), detail: clip(`${lines(i.old_string, '-')}\n${lines(i.new_string, '+')}`) });
         else if (b.name === 'Write') act({ kind: 'edit', text: rel(i.file_path), detail: clip(lines(i.content, '+')) });
+        else if (b.name === 'Bash' || b.name === 'PowerShell') { const text = clip(i.command, 1500); shell.set(b.id, text); act({ kind: 'command', id: b.id, text, state: 'running', exit: null }); }
         else if (b.name === 'mcp__work__commit') commits.add(b.id);
       } else if (m.type === 'user' && b.type === 'tool_result') {
         if (commits.has(b.tool_use_id)) committed();
-        else if (b.is_error) problem(typeof b.content === 'string' ? b.content : b.content?.map((c) => c.text ?? '').join('\n'));
+        else {
+          const said = typeof b.content === 'string' ? b.content : (b.content ?? []).map((c) => c.text ?? '').join('\n'), typed = shell.get(b.tool_use_id);
+          if (typed !== undefined) { shell.delete(b.tool_use_id); act({ kind: 'command', id: b.tool_use_id, text: typed, state: 'done', exit: b.is_error ? 1 : 0, detail: clip(said.trim()) }); }
+          if (b.is_error && (typed === undefined || /requested permissions? to|Permission for this tool use was denied/i.test(said))) problem(said);
+        }
       }
     }
   };

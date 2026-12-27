@@ -16,7 +16,7 @@ async function app(t) {
   const signIns = [], opened = [];
   let a;
   // Registered before setup's own clean-up, so agents are gone before their folder is.
-  t.after(async () => { a.close(); for (const r of a.active.values()) { r.stop(); await r.finished; } a.server.closeAllConnections(); a.server.close(); });
+  t.after(async () => { await a.close(); for (const r of a.active.values()) { r.stop(); await r.finished; } a.server.closeAllConnections(); a.server.close(); });
   const x = setup(t, { git: false });
   const agents = async () => ({ claude: { ok: true, command: bins.claude }, codex: { ok: true, command: bins.codex }, kimi: { ok: false, problem: 'not installed' } });
   a = createApp({ home: x.home, agents, openSignIn: (...args) => signIns.push(args), openCommand: (...args) => opened.push(args), gh: [process.execPath, path.join(import.meta.dirname, 'fake-gh.mjs')], userHome: x.home });
@@ -44,6 +44,58 @@ async function app(t) {
 const isAsk = (kind) => (e) => e.type === 'ask' && e.kind === kind;
 
 describe('server', { concurrency: 3 }, () => {
+  it('goes on with other permissions, when the user chose them', async (t) => {
+    const a = await app(t), { id } = await a.start(plan(sub('a', 'claude', ['.'], 'ARGS a.txt')), { permissions: { claude: 'safe' }, security: false });
+    await a.watch(id, isAsk('plan'));
+    await a.post(`/api/runs/${id}/stop`);
+    const stopped = (await a.watch(id, () => false)).at(-1).n;
+    assert.equal((await a.post(`/api/runs/${id}/continue`, { permissions: { claude: 'commands', codex: 'nonsense' } })).code, 200);
+    await a.post(`/api/runs/${id}/answer`, { ask: (await a.watch(id, (e) => isAsk('git')(e) && e.n > stopped)).at(-1).n, yes: true }); // the project has no git yet
+    const seen = await a.watch(id, (e) => isAsk('plan')(e) && e.n > stopped);
+    assert.deepEqual(seen.findLast((e) => e.type === 'resume').permissions, { claude: 'commands', codex: 'safe' });
+    await a.post(`/api/runs/${id}/answer`, { ask: seen.at(-1).n, yes: true });
+    await a.post(`/api/runs/${id}/answer`, { ask: (await a.watch(id, isAsk('merge'))).at(-1).n, yes: true });
+    await a.watch(id, () => false);
+    assert.match(fs.readFileSync(path.join(a.x.repo, 'a.txt'), 'utf8'), /Write,Bash/);
+  });
+  it('forecasts what a plan uses, and explains a project', async (t) => {
+    const a = await app(t), one = plan(sub('a', 'claude', ['a.txt'], 'WRITE a.txt A'));
+    const { id } = await a.start(one, { auto: true, security: false });
+    assert.equal((await a.get(`/api/runs/${id}/forecast?parts=claude`)).agents, null); // nothing to go by yet
+    const q = (await a.watch(id, isAsk('merge'))).at(-1).n;
+    await a.post(`/api/runs/${id}/answer`, { ask: q, yes: true });
+    await a.watch(id, () => false);
+    const ex = await a.post('/api/runs', { folder: a.x.repo, task: 'Explain this project', question: true, explain: true });
+    const said = (await a.watch(ex.id, (e) => e.type === 'said')).at(-1);
+    assert.equal(said.page.summary, 'A small project.');
+    await a.watch(ex.id, () => false);
+    const f = await a.get(`/api/runs/${ex.id}/forecast?parts=claude,codex,evil`);
+    assert.deepEqual(f.agents.map((x) => [x.agent, x.parts, x.mid, x.guess]), [['claude', 1, 105, false], ['codex', 1, 105, true]]);
+    // Asking more about it is a normal question, and the next task does not start as an explanation.
+    const more = await a.post('/api/runs', { parent: ex.id, task: 'What is base.txt?', question: true });
+    assert.equal((await a.watch(more.id, (e) => e.type === 'said')).at(-1).page, undefined);
+    assert.equal((await a.get('/api/accounts')).last.explain, undefined);
+    assert.deepEqual(await a.get(`/api/checks?folder=${encodeURIComponent(a.x.repo)}`), { state: 'none' });
+  });
+  it('merges finished parts early, and keeps templates without permissions', async (t) => {
+    const a = await app(t);
+    const { id } = await a.start(plan(sub('a', 'claude', ['a.txt'], 'WRITE a.txt A'), sub('b', 'claude', ['b.txt'], 'LIMIT claude\nWAIT ../go\nWRITE b.txt B')), { auto: true });
+    await a.watch(id, (e) => e.type === 'ready' && e.parts.length > 0);
+    assert.deepEqual((await a.post(`/api/runs/${id}/early`)).parts, [{ id: 'a', title: 'do a' }]);
+    assert.ok(a.x.has('a.txt'));
+    const again = await a.post(`/api/runs/${id}/early`);
+    assert.deepEqual([again.code, /No other part/.test(again.error)], [400, true]);
+    fs.writeFileSync(path.join(a.x.home, 'runs', id, 'go'), '');
+    const seen = await a.watch(id, isAsk('merge'));
+    assert.deepEqual(seen.filter((e) => e.type === 'ask').map((e) => e.kind), ['merge']); // the limit was no question
+    assert.equal(seen.findLast((e) => e.type === 'safety').state, 'done'); // both are on unless switched off
+    const made = await a.post('/api/templates', { name: 'Mine', task: 'Do it', folder: a.x.repo, fix: true, security: false, permissions: { claude: 'full' }, issue: { number: 3 } });
+    const [saved] = (await a.get('/api/templates')).templates;
+    assert.deepEqual([saved.id, saved.task, saved.options.fix, saved.options.security, saved.options.autoSwitch, saved.options.permissions, saved.options.issue, saved.folder], [made.id, 'Do it', true, false, true, undefined, undefined, undefined]);
+    assert.equal((await a.post('/api/templates', { name: '', task: 'x' })).code, 400);
+    await a.post(`/api/templates/${made.id}/remove`);
+    assert.deepEqual((await a.get('/api/templates')).templates, []);
+  });
   it('edits a plan, keeps work, tries it, sends it, continues it and follows it up', async (t) => {
     const a = await app(t);
     process.env.FAKE_GH_LOG = path.join(a.x.home, '..', 'gh.log');

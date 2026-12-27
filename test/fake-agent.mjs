@@ -61,7 +61,10 @@ if (prompt.startsWith('You are the supervisor')) {
       if (cmd === 'THINK' && once(`${id}-thought`)) { fs.writeFileSync(`../${id}-thinking`, ''); await new Promise((r) => setTimeout(r, Number(rest))); }
       if (cmd === 'MUTE' && (once('mute1') || once('mute2'))) process.exit(1);
     }
-    reply('', { verdict: issues.length ? 'needs_changes' : 'good', issues });
+    // GIVE <agent> <file>: not good before the file is there, and only that agent can make it.
+    const [, to, file] = asked.match(/^GIVE (\w+) (.*)$/m) ?? [];
+    if (to && !fs.existsSync(file)) reply('', { verdict: 'needs_changes', issues: [`WRITE ${file} by-${to}`], give_to: to });
+    else reply('', { verdict: issues.length ? 'needs_changes' : 'good', issues, give_to: '' });
   } else {
     const next = plans[0].rounds?.[Number(prompt.match(/This was round (\d+)/)[1]) - 1] ?? (plans[0].endless ? plans[0].endless : null);
     reply('', next ? { finished: false, report: 'More is needed.', subtasks: next } : { finished: true, report: 'All done and checked.', subtasks: [], lessons: plans[0].lessons ?? [] });
@@ -76,10 +79,16 @@ if (prompt.startsWith('You are the supervisor')) {
   const asked = prompt.split('\nThe question:\n').at(-1);
   if (asked.includes('SLOW')) await new Promise((r) => setTimeout(r, 60000));
   reply('', { answer: `${asked} | ${prompt.match(/State now: (.*)/)[1]} | ${(prompt.match(/, by \w+: \w+/g) ?? []).join('')} | before: ${(prompt.match(/^Question: /gm) ?? []).length} | in ${process.cwd().split(/[\\/]/).at(-1)}` });
+} else if (prompt.startsWith('Explain the project')) {
+  reply('', { summary: 'A small project.', how_it_works: 'It has files.', parts: fs.readdirSync('.').filter((f) => f !== '.git').map((f) => ({ name: f, path: f, does: 'Holds text.' })), run: [{ what: 'Start it', command: 'node a.mjs' }], read_first: ['base.txt'], watch_out: [] });
 } else if (prompt.startsWith('Answer a question')) {
   reply('', { answer: `Files: ${fs.readdirSync('.').join(', ')}.${prompt.includes('What was asked and done before') ? ' I know what came before.' : ''}` });
 } else if (prompt.startsWith('These are pictures')) {
   const issues = fs.readFileSync('index.html', 'utf8').includes('good') ? [] : ['WRITE index.html <title>x</title>good'];
+  reply('', { verdict: issues.length ? 'needs_changes' : 'good', issues });
+} else if (prompt.startsWith('A quick security check')) {
+  if (prompt.includes('SECURITYFAILS')) process.exit(5);
+  const issues = prompt.includes('+risky') ? ['The page shows what a visitor types.'] : [];
   reply('', { verdict: issues.length ? 'needs_changes' : 'good', issues });
 } else if (prompt.startsWith('Review another')) {
   // A repair passes the second look.
@@ -89,7 +98,17 @@ if (prompt.startsWith('You are the supervisor')) {
   reply('finished');
 }
 async function obey(text) {
-  for (const [, cmd, rest] of text.matchAll(/^(?:- | {3})?(WRITE|COMMIT|SLEEP|FAIL|NEEDS|SAY|LIMIT|ARGS|WAIT|ONCE|CRASH|SPEND|RENAME) ?(.*)$/gm)) {
+  for (const [, cmd, rest] of text.matchAll(/^(?:- | {3})?(WRITE|COMMIT|SLEEP|FAIL|NEEDS|SAY|LIMIT|ARGS|WAIT|ONCE|CRASH|SPEND|RENAME|CIRCLE) ?(.*)$/gm)) {
+    if (cmd === 'CIRCLE') { // CIRCLE <agent> <times> <command>: fails that often, unless it was told to try another way
+      const [who, times, ...c] = rest.split(' '), command = c.join(' ');
+      if (who !== kind || (prompt.includes('went in circles') && !command.startsWith('always'))) continue;
+      for (let i = 0; i < Number(times); i++) {
+        if (kind === 'claude') { out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: `b${i}`, name: 'Bash', input: { command: `${command} ${i}` } }] } }); out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: `b${i}`, is_error: true, content: 'broken' }] } }); }
+        else out({ type: 'item.completed', item: { id: `b${i}`, type: 'command_execution', command: `${command} ${i}`, exit_code: 1, aggregated_output: 'broken', status: 'failed' } });
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      await new Promise((r) => setTimeout(r, 2500)); // somebody who noticed has ended it by now
+    }
     if (cmd === 'RENAME') for (const [k, v] of [['user.name', rest], ['user.email', 'agent@example.com'], ['core.editor', 'evil']]) execFileSync('git', ['config', '--local', k, v]);
     if (cmd === 'SPEND') out({ type: 'assistant', message: { id: 'm1', content: [], usage: { input_tokens: Number(rest), output_tokens: 0 } } });
     if (cmd === 'CRASH') { // the first so many times, counted in a file

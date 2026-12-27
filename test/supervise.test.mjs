@@ -13,6 +13,15 @@ const verdicts = (x) => x.of('review').filter((e) => e.state === 'done').map((e)
 const o = { supervise: true, options: {} };
 
 describe('supervised tasks', { concurrency: 3 }, () => {
+  it('can give a part it sends back to an agent that is able to do it', async (t) => {
+    const x = setup(t), r = await x.go(plan(sub('a', 'claude', ['.'], 'WRITE a.txt A\nGIVE codex ran.txt')), { ...o, ask: answers(x, {}) });
+    assert.equal(r.status, 'merged', r.error);
+    assert.deepEqual(verdicts(x), [['a', 'needs_changes'], ['a', 'good']]);
+    assert.deepEqual(x.of('handover').map((e) => [e.lane, e.agent]), [['a', 'codex']]);
+    assert.equal(x.read('ran.txt'), 'by-codex');
+    assert.ok(x.has('a.txt')); // it went on in the same copy
+    assert.match(prompts(x).find((q) => q.startsWith('You are the supervisor')), /"claude": reads and edits files, but cannot run commands/);
+  });
   it('sends a part back with what to change, and tests it each time', async (t) => {
     const x = setup(t);
     const p = { ...plan(sub('a', 'codex', ['a.txt', 'ok.txt'], 'WRITE a.txt A\nWANT ok.txt'), sub('b', 'codex', ['b.txt'], 'NEEDS ok.txt\nWRITE b.txt B', ['a'])), test_command: node("process.exit(require('fs').existsSync('ok.txt')?0:1)") };

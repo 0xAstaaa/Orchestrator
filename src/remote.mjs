@@ -141,10 +141,10 @@ export function openRemote({ handle, loginFiles, tunnel = findTunnel, waitMs = 6
   };
 }
 
-const RUN = ['answer', 'message', 'handover', 'continue', 'undo', 'stop', 'delete', 'github', 'side'];
+const RUN = ['early', 'answer', 'message', 'handover', 'continue', 'undo', 'stop', 'delete', 'github', 'side'];
 /** What a device outside may ask for. Everything that is not named here is refused. */
 export function mayAsk(method, area, id, action) {
-  if (method === 'GET') return (['state', 'stats', 'accounts', 'memory', 'schedule', 'issues', 'inspect', 'skills'].includes(area) && !id) || (area === 'runs' && ['log', 'diff', 'pictures', 'github', 'side'].includes(action));
+  if (method === 'GET') return (['state', 'stats', 'accounts', 'memory', 'templates', 'schedule', 'issues', 'checks', 'inspect', 'skills'].includes(area) && !id) || (area === 'runs' && ['log', 'diff', 'pictures', 'forecast', 'github', 'side'].includes(action));
   return (area === 'files' && !id) || (area === 'runs' && (!id || RUN.includes(action))) || area === 'queue' || area === 'memory' || (area === 'schedule' && Boolean(id));
 }
 const COMMANDS = ['setup_command', 'check_command', 'test_command', 'run_command', 'page_url'];
