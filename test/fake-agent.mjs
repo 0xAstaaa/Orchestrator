@@ -60,7 +60,8 @@ if (prompt.startsWith('You plan work')) {
   reply('finished');
 }
 async function obey(text) {
-  for (const [, cmd, rest] of text.matchAll(/^(?:- )?(WRITE|COMMIT|SLEEP|FAIL|NEEDS|SAY|LIMIT|ARGS|WAIT|ONCE|CRASH) ?(.*)$/gm)) {
+  for (const [, cmd, rest] of text.matchAll(/^(?:- )?(WRITE|COMMIT|SLEEP|FAIL|NEEDS|SAY|LIMIT|ARGS|WAIT|ONCE|CRASH|SPEND) ?(.*)$/gm)) {
+    if (cmd === 'SPEND') out({ type: 'assistant', message: { id: 'm1', content: [], usage: { input_tokens: Number(rest), output_tokens: 0 } } });
     if (cmd === 'CRASH') { // the first so many times, counted in a file
       const [f, times] = rest.split(' '), n = fs.existsSync(f) ? Number(fs.readFileSync(f, 'utf8')) : 0;
       if (n < Number(times)) { fs.writeFileSync(f, String(n + 1)); console.error('told to fail'); process.exit(3); }

@@ -146,17 +146,27 @@ When a limit is reached, the task pauses and keeps the work done so far. You can
 
 ### Which agent is worth it
 
-The **Agents** page counts, for each agent, how many parts it did, how many failed, how often its work passed the first cross-check, how often you picked its version, and the time and tokens it needs for a part. Each task shows its own numbers under **Time and tokens**. Not every program reports its tokens.
+The **Agents** page counts, for each agent, how many parts it did, how many failed, how often its work passed the first cross-check, how often you picked its version, and the time and tokens it needs for a part. The planner sees these numbers too, once an agent has done three parts, and gives work to the one that does better. Each task shows its own numbers under **Time and tokens**. Not every program reports its tokens.
 
 ## What happens in a task
 
 ![The plan, which you can change before anything starts](docs/plan.png)
 
 1. You describe the task and choose a folder. Paste, drop or attach pictures and other files that belong to it. Any folder works, even an empty one. You can leave agents out of a task.
-2. The planner reads the project and proposes 1 to 4 parts. You can change any part, give it to another agent, remove parts, or ask for a different plan. Nothing is touched until you accept it.
-3. Each agent works in its own copy of the project, on its own branch named after the agent and its part, such as `kimi-dark-mode`. After each step it makes a described git commit. You see its messages, files, commands and commits live, and can send it a message. It reads the message at its next commit, or right after it finishes.
-4. The parts are combined. When two of them changed the same lines, an agent makes one version of both. If a part stops early, it is started again once from its last commit. If that fails too, you choose: continue it, let another agent finish it, or go on without it. Then the result is tested and cross-checked by another agent if you asked for that. Problems they find are sent back to be fixed, up to two rounds.
+2. The planner reads the project and proposes 1 to 4 parts. You can change any part, give it to another agent, remove parts, or ask for a different plan. The plan also shows the setup, build and test commands it found, which you can change or empty. Nothing is touched until you accept it.
+3. Each part starts as soon as the parts it needs are done. If the plan has a build check, it runs first, and an agent gets one try to repair what it finds. Each agent works in its own copy of the project, on its own branch named after the agent and its part, such as `kimi-dark-mode`. After each step it makes a described git commit. You see its messages, files, commands and commits live, and can send it a message. It reads the message at its next commit, or right after it finishes.
+4. The parts are combined. When two of them changed the same lines, an agent makes one version of both. If a part stops early, it is started again once from its last commit. If that fails too, you choose: continue it, let another agent finish it, or go on without it. Then the result is tested, and cross-checked by another agent if you asked for that. Problems they find are sent back to be fixed, up to two rounds.
 5. You choose **Merge** or **Keep separate**. The agents' branches stay, so you can look back at each commit. **Delete task** removes them.
+
+### Big tasks in stages
+
+A task too big for four parts, such as a whole product, is split into stages. The plan shows the first stage in detail and lists the ones after it. When you merge a stage, the next one starts by itself: its planner looks at what now exists, and you see its plan before anything is built. **Stop after this stage** in the plan leaves the later ones out. A stage you keep separate stops there until you merge it.
+
+If you turned on both starting without the plan and merging without asking, the stages follow each other with nobody looking, up to 12 of them. Set a token limit then.
+
+### Token limit
+
+Set **Ask me at this many million tokens** in **Options**, and the task pauses there and asks. You can go on for the same amount again, or stop and continue another day. It counts everything the agents read and write, including text they read again. Claude is stopped at its next commit. Codex, and most other programs, report their tokens only when a part ends, so a task can go over the limit by the size of one part. Each stage of a big task has its own limit.
 
 ### Compare agents
 
@@ -166,7 +176,7 @@ Turn on **Compare agents** in **Options** to give every agent the whole task. Yo
 
 ### Line up tasks
 
-While a project is busy, **Add to queue** makes the next task wait. It starts when the one before it is done. For tasks that run on their own, turn on **Start without showing me the plan** and **Merge without asking when everything passes**. The second one needs a test command, and only merges when the tests pass and nothing is left open.
+While a project is busy, **Add to queue** makes the next task wait. It starts when the one before it is done. For tasks that run on their own, turn on **Start without showing me the plan** and **Merge without asking when everything passes**. The second one needs a test command that you typed in, because found commands are not used when you skip the plan. It only merges when the tests pass and nothing is left open.
 
 ### Afterwards
 
@@ -176,6 +186,7 @@ You can:
 - **Continue** a task that was stopped, failed or cut off. It goes on from its last commit.
 - **Finish the rest** of a merged task when some parts did not finish. Follow-ups also start with that unfinished work.
 - **Merge now:** merge work you kept separate earlier.
+- **Undo merge:** take a merged task out of your project again, as one new commit. Your later work stays. If it changed the same lines, nothing is touched and you are told.
 - **Try it:** run the result in its own window, before or after merging.
 - **Send to GitHub:** send a merged project, or open a pull request for work you kept separate. New repositories are private unless you tick the box. This needs the [GitHub CLI](https://cli.github.com), and nothing is sent until you confirm.
 - Click the bell to get a notification when a task needs you.
@@ -207,7 +218,7 @@ With **Use all my skills where they fit**, the planner picks from all of them fo
 
 - With the standard permissions, agents in Claude Code's program can edit files in their copy but cannot run commands, and Codex runs commands in its own sandbox. You can [allow more](#permissions).
 - **Other programs** (Kimi, OpenCode, Gemini, Qwen Code and ones you add) run without questions and with your normal permissions. They are started in their own copy of the project, but nothing except their own rules keeps them inside it, unless you run them [in a container](#run-agents-in-a-container).
-- **Try it** and the test and setup commands also run with your normal permissions, and the tests run code the agents just wrote. Leave them empty if you want to read the changes first.
+- **Try it** and the setup, build and test commands also run with your normal permissions, and they run code the agents just wrote. Commands the planner found are shown in the plan and never run before you accept it. Empty them there, or turn off **Find the project’s tests and build check**, if you want to read the changes first.
 - Your git hooks do not run on the commits or merges made here.
 - The app listens only on this computer and refuses requests from other websites.
 - Every task counts towards your agents' usage limits or costs.

@@ -19,7 +19,8 @@ describe('more features', { concurrency: 3 }, () => {
     assert.equal(r.status, 'merged', r.error);
     assert.ok(x.has('a.txt') && x.has('b.txt'));
     assert.match(x.read('base.txt'), /^(ONE|TWO)$/);
-    assert.deepEqual(x.of('part').map((e) => [e.sub.id, e.sub.agent]), [['clash-1', 'codex']]);
+    assert.deepEqual(x.of('part').map((e) => e.sub.id), ['clash-1']); // by the agent of the part that finished last
+    assert.equal(x.of('part')[0].sub.agent, x.of('lane').findLast((e) => e.state === 'done' && 'ab'.includes(e.id)).id === 'a' ? 'claude' : 'codex');
     assert.ok(x.of('status').some((e) => e.status === 'combining'));
     assert.equal(x.g('status', '--porcelain'), '');
   });

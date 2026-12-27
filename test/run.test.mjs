@@ -30,11 +30,13 @@ describe('running a plan', { concurrency: 4 }, () => {
     assert.ok(!x.has('b.txt'));
   });
   it('kills an agent that takes too long', async (t) => {
-    const start = Date.now();
-    const r = await setup(t).go(plan(sub('a', 'claude', ['a.txt'], 'SLEEP 60000')), { timeoutMs: 5000 });
+    const x = setup(t);
+    const r = await x.go(plan(sub('a', 'claude', ['a.txt'], 'SLEEP 60000')), { timeoutMs: 5000 });
     assert.equal(r.status, 'failed');
     assert.match(r.results[0].error, /timed out/);
-    assert.ok(Date.now() - start < 40000);
+    // The time of the agent itself, so a busy computer that starts slowly does not count.
+    const times = x.of('usage').filter((e) => e.kind === 'work').map((e) => e.ms);
+    assert.ok(times.length && times.every((ms) => ms < 20000), String(times));
   });
   it('stops on request, keeps what was done, and starts nothing more', async (t) => {
     const x = setup(t);

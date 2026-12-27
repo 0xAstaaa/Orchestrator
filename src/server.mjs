@@ -9,16 +9,16 @@ import { findAgent, locate } from './find.mjs';
 import { UserError, inspectFolder, tryGit } from './git.mjs';
 import { findGh, githubState, openPullRequest, pushProject } from './github.mjs';
 import { levelOf, levelsOf } from './permissions.mjs';
-import { editedPlan, planProblems } from './plan.mjs';
+import { editedPlan, nextStage, planProblems } from './plan.mjs';
 import { openQueue, openUploads } from './queue.mjs';
 import { sandboxLogin, sandboxState } from './sandbox.mjs';
-import { addStats, readStats } from './stats.mjs';
+import { addStats, readStats, recordText } from './stats.mjs';
 import { listSkills, readSkill, removeSkill, saveSkill } from './skills.mjs';
-import { orchestrate, clean, nextStep, readRun, newRunId, isRunId, defaultHome } from './orchestrate.mjs';
+import { orchestrate, clean, undoMerge, nextStep, readRun, newRunId, isRunId, defaultHome } from './orchestrate.mjs';
 
 const WEB = path.join(import.meta.dirname, '..', 'web');
 const FILES = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/worker.js': ['worker.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/icon.svg': ['icon.svg', 'image/svg+xml'] };
-const ENDED = ['planned', 'declined', 'failed', 'conflict', 'kept', 'merged', 'stopped', 'interrupted'];
+const ENDED = ['planned', 'declined', 'failed', 'conflict', 'kept', 'merged', 'stopped', 'interrupted', 'undone'];
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
 /** Find each agent's program and see whether it is ready. Returns { id: { ok, problem, version, command } }. */
@@ -98,7 +98,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     const lost = !ENDED.includes(r.status) && !active.has(id) && (r.pid === process.pid || !alive(r.pid));
     const status = lost ? 'interrupted' : r.status;
     const live = active.get(id);
-    return { id, task: r.task, root: r.root, created: r.created, status, live: Boolean(live), parent: r.parent, asking: live ? [...live.answers.values()][0]?.kind ?? null : null, next: live ? null : nextStep(r, status) };
+    return { id, task: r.task, root: r.root, created: r.created, status, live: Boolean(live), parent: r.parent, stage: r.stage?.n, asking: live ? [...live.answers.values()][0]?.kind ?? null : null, next: live ? null : nextStep(r, status) };
   };
   const listRuns = () => (fs.existsSync(runsDir) ? fs.readdirSync(runsDir) : []).filter(isRunId)
     .flatMap((id) => { try { return [summary(id)]; } catch { return []; } }).sort((a, b) => b.created - a.created);
@@ -120,7 +120,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     // Runs from before agents could be chosen used Claude and Codex, the only ones they have settings for.
     agents: Array.isArray(b.agents) ? b.agents.map(String).filter((x) => defOf(x)) : b.accounts ? Object.keys(b.accounts).filter((x) => defOf(x)) : undefined,
     planner: defOf(b.planner) ? b.planner : undefined, test: text(b.test), setup: text(b.setup),
-    review: Boolean(b.review), fix: Boolean(b.fix), auto: Boolean(b.auto), compare: Boolean(b.compare), autoMerge: Boolean(b.autoMerge),
+    review: Boolean(b.review), fix: Boolean(b.fix), auto: Boolean(b.auto), compare: Boolean(b.compare), findTests: b.findTests !== false, maxTokens: Math.max(0, Math.min(1e10, Math.round(Number(b.maxTokens) || 0))), autoMerge: Boolean(b.autoMerge),
     skills: (Array.isArray(b.skills) ? b.skills : []).map(String).slice(0, 50), autoSkills: Boolean(b.autoSkills),
   });
   /** Runs from before options were kept: read what they used from their history. */
@@ -156,7 +156,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
   }
   /** Start a waiting task now. When that fails it goes back in the queue with the reason. */
   async function startQueued(item) {
-    try { return await launch({ id: newRunId(), task: item.task, folder: item.root, options: cleanOptions(item.options), agreed: item.agreed, files: item.files }); } catch (e) { queue.putBack(item, e.message); throw e; }
+    try { return await launch({ id: newRunId(), task: item.task, folder: item.root, options: cleanOptions(item.options), agreed: item.agreed, files: item.files, parent: item.parent, stage: item.stage }); } catch (e) { queue.putBack(item, e.message); throw e; }
   }
   function startNext(root) {
     const next = queue.list().find((q) => q.root === root && !q.problem);
@@ -170,7 +170,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     return launch({ id, task: r.task, folder: r.root, options: withModels(r.options, models), resume: true });
   }
 
-  async function launch({ id, task, folder: input, options, parent, agreed, files = [], resume: again = false }) {
+  async function launch({ id, task, folder: input, options, parent, stage, agreed, files = [], resume: again = false }) {
     const folder = await inspectFolder(input);
     free(folder.root);
     const { author } = readConfig(home);
@@ -197,20 +197,29 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     active.set(id, run);
     let begun;
     const started = new Promise((resolve) => { begun = resolve; });
-    let problem;
+    let problem, result;
     run.finished = orchestrate({
-      runId: id, task, repo: folder.root, home, userHome, agreed, parent, resume: again, options: { ...options, agents: run.team }, signal: stopper.signal, control: run.control,
+      runId: id, task, repo: folder.root, home, userHome, agreed, parent, stage, resume: again, options: { ...options, agents: run.team }, signal: stopper.signal, control: run.control,
       agents: team, author, bins: Object.fromEntries(team.map((d) => [d.id, a[d.id].command])),
-      planner: options.planner, test: options.test, setup: options.setup, review: options.review, fix: options.fix, yes: options.auto, compare: options.compare, autoMerge: options.autoMerge, files: uploads.find(files),
+      planner: options.planner, test: options.test, setup: options.setup, review: options.review, fix: options.fix, yes: options.auto, compare: options.compare, autoMerge: options.autoMerge, findTests: options.findTests, maxTokens: options.maxTokens, record: recordText(allStats(), run.team), files: uploads.find(files),
       skills: { chosen: options.skills, auto: options.autoSkills }, accounts: chosen, models: options.models, efforts: options.efforts,
       ask: (kind, askId) => new Promise((resolve) => { run.answers.set(askId, { kind, resolve }); }),
       emit: (event) => { begun(); for (const send of run.listeners) send(event); },
-    }).catch((e) => { problem = e; }).finally(() => {
+    }).then((r) => { result = r; }).catch((e) => { problem = e; }).finally(async () => {
       begun();
       active.delete(id);
       run.accounts.forEach((x) => checked.delete(x)); // their usage has changed
+      // The next stage of a big task goes before anything that waits. It shows its own plan first.
+      // Finishing the rest of a merged stage later does not start the next one twice.
+      const already = () => queue.list().some((q) => q.parent === id && q.stage) || listRuns().some((r) => r.parent === id && r.stage);
+      const next = result?.status === 'merged' && !closing && !already() && nextStage(result.plan, readRun(id, home).stage, task);
+      let started = false;
+      if (next) {
+        const item = { task: next.task, root: run.root, options: { ...options, agents: run.team }, parent: id, stage: next.stage };
+        await launch({ id: newRunId(), folder: run.root, ...item }).then(() => { started = true; }, (e) => { queue.putBack(queue.take(queue.add(item).id), e.message); });
+      }
       for (const send of run.listeners) send(null);
-      startNext(run.root);
+      if (!started) startNext(run.root);
     });
     await started; // now its files exist, so the page can open it
     if (problem) throw problem;
@@ -385,6 +394,11 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
         return {};
       }
       if (action === 'continue') return resume(id, body.models);
+      if (action === 'undo') {
+        free(readRun(id, home).root);
+        await undoMerge(id, home, readConfig(home).author);
+        return {};
+      }
       if (action === 'try') return tryOut(id, body.command);
       if (action === 'github') return sendToGithub(id, body);
       if (!run) throw new UserError('This task is no longer running.');

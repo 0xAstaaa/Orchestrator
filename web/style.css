@@ -264,6 +264,12 @@ dialog.drawer[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); an
 .toast { position: fixed; right: 1.25rem; top: 1.25rem; z-index: 30; max-width: 26rem; padding: 0.75rem 1rem; border-radius: var(--r-small); background: var(--bad); color: var(--bg); font-weight: 600; }
 .toast.ok { background: var(--ink); }
 
+/* Commands and stages in a plan */
+.commands, .later { display: grid; gap: 0.625rem; padding-top: 0.75rem; }
+.commands input { font-family: var(--code); font-size: 0.8125rem; }
+.later ol { list-style: decimal; padding-left: 1.5rem; display: grid; gap: 0.625rem; }
+.later ol.gone { opacity: 0.45; text-decoration: line-through; }
+
 /* Permissions */
 .level { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.125rem 0.875rem; }
 .level dt { color: var(--soft); }

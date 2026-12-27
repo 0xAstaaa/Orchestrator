@@ -10,6 +10,8 @@ import { orchestrate, clean, cleanCommand, newRunId, defaultHome } from '../src/
 import { openAccounts, EFFORT, MODEL_NAME } from '../src/accounts.mjs';
 import { checkAgents, createApp, listen } from '../src/server.mjs';
 import { levelOf, levelsOf } from '../src/permissions.mjs';
+import { nextStage } from '../src/plan.mjs';
+import { addStats, readStats, recordText } from '../src/stats.mjs';
 import { listSkills } from '../src/skills.mjs';
 import { killAll } from '../src/proc.mjs';
 
@@ -33,6 +35,7 @@ Terminal options
   --setup "<command>"    run this in each copy first, e.g. "npm ci"
   --review               have each agent check the other's work
   --fix                  repair what the tests and the cross-check find, up to two rounds
+  --max-tokens <number>  ask before the task uses more, e.g. 2000000
   --compare              every agent does the whole task, and you pick the best result
   --file <path>          attach a picture or another file; repeat it for more
   --merge                merge without asking when the tests pass and nothing is open
@@ -61,10 +64,11 @@ process.on('SIGTERM', stop);
 process.on('SIGHUP', stop);
 
 const indent = (s) => String(s).trim().split('\n').map((l) => `    ${l}`).join('\n');
-const QUESTIONS = { git: 'Do this and continue?', plan: 'Start the agents with this plan?', merge: 'Merge this into your project?' };
+const QUESTIONS = { git: 'Do this and continue?', plan: 'Start the agents with this plan?', merge: 'Merge this into your project?', budget: 'Go on, with the same amount again?' };
 
 async function ask(kind, _id, extra) {
   if (kind === 'limit') return askLimit(extra);
+  if (kind === 'budget') console.log(`\nThis task has used ${extra.used.toLocaleString()} tokens. The limit was ${extra.allowed.toLocaleString()}.`);
   if (kind === 'pick') return askPick(extra);
   if (kind === 'unfinished') return askUnfinished(extra);
   if (!process.stdin.isTTY) { console.log(`${QUESTIONS[kind]} No (there is no keyboard to answer from)`); return false; }
@@ -104,6 +108,13 @@ async function askLimit({ agent, resetsAt, others }) {
   } finally { rl.close(); }
 }
 
+/** What earlier runs say about each agent. */
+function recordOf(ids) {
+  const dir = path.join(defaultHome(), 'runs');
+  const all = (fs.existsSync(dir) ? fs.readdirSync(dir) : []).flatMap((id) => { try { return [readStats(fs.readFileSync(path.join(dir, id, 'events.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)))]; } catch { return []; } });
+  return recordText(addStats(all), ids);
+}
+
 const VERBS = { read: 'read', search: 'search', edit: 'edit', command: 'run', problem: 'problem' };
 function print(e) {
   const who = e.agent ? nameOf(e.agent).padEnd(8) : '';
@@ -113,7 +124,11 @@ function print(e) {
   else if (e.type === 'plan') {
     console.log(`\n${indent(e.plan.rewritten_task)}\n\n${indent(e.plan.reasoning)}\n`);
     for (const s of e.plan.subtasks) console.log(`  [${s.agent}] ${s.title}\n     branch: ${s.agent}-${s.id}\n     files: ${s.files.join(', ')}${s.depends_on.length ? `\n     after: ${s.depends_on.join(', ')}` : ''}${s.skills?.length ? `\n     skills: ${s.skills.join(', ')}` : ''}`);
+    for (const [k, name] of [['setup_command', 'setup'], ['check_command', 'build check'], ['test_command', 'tests']]) if (e.plan[k]) console.log(`  ${name}: ${e.plan[k]}  (runs with your normal permissions)`);
+    if (e.plan.next_stages?.length) console.log(`  Later stages: ${e.plan.next_stages.map((x) => x.title).join(', ')}`);
   } else if (e.type === 'lane') console.log(`-- ${e.id}: ${e.state}${e.error ? ` (${e.error})` : ''}`);
+  else if (e.type === 'commands' && (e.check || e.test)) console.log(`Commands: ${[e.setup && `setup ${e.setup}`, e.check && `check ${e.check}`, e.test && `test ${e.test}`].filter(Boolean).join(', ')}`);
+  else if (e.type === 'check' && e.state !== 'running') console.log(`Build check "${e.command}": ${e.state}${e.state === 'failed' ? `\n${indent(e.output)}` : ''}`);
   else if (e.type === 'part') console.log(`\n[${e.sub.agent}] ${e.sub.title}`);
   else if (e.type === 'compare') for (const o of e.options) console.log(`\n${nameOf(o.agent)}: ${o.files.length} files on ${o.branch}${o.passed === undefined ? '' : o.passed ? ', tests passed' : ', tests failed'}\n${indent(o.summary ?? '')}`);
   else if (e.type === 'handover') console.log(`-- ${e.lane}: ${nameOf(e.agent)} continues`);
@@ -137,7 +152,7 @@ async function main() {
   let parsed;
   const s = { type: 'string' }, b = { type: 'boolean' };
   try {
-    parsed = parseArgs({ allowPositionals: true, options: { repo: s, test: s, setup: s, planner: s, agents: s, timeout: s, port: s, ...Object.fromEntries(CONFIG.agents.flatMap((a) => ['model', 'effort', 'account', 'permissions'].map((k) => [`${a.id}-${k}`, s]))), 'no-open': b, review: b, fix: b, compare: b, merge: b, file: { type: 'string', multiple: true }, skill: { type: 'string', multiple: true }, 'plan-only': b, yes: b, help: { type: 'boolean', short: 'h' } } });
+    parsed = parseArgs({ allowPositionals: true, options: { repo: s, test: s, setup: s, planner: s, agents: s, timeout: s, port: s, ...Object.fromEntries(CONFIG.agents.flatMap((a) => ['model', 'effort', 'account', 'permissions'].map((k) => [`${a.id}-${k}`, s]))), 'no-open': b, review: b, fix: b, 'max-tokens': s, compare: b, merge: b, file: { type: 'string', multiple: true }, skill: { type: 'string', multiple: true }, 'plan-only': b, yes: b, help: { type: 'boolean', short: 'h' } } });
   } catch (e) { throw new UserError(e.message); }
   const { values: v, positionals } = parsed;
   if (v.help) { console.log(HELP); return 0; }
@@ -198,12 +213,21 @@ async function main() {
 
   const runId = newRunId();
   interrupted = () => `Stopped. To delete what this run left:\n  ${cleanCommand(runId)}`;
-  const result = await orchestrate({
-    runId, task: positionals.join(' '), repo: v.repo ?? process.cwd(), agents: team, author: CONFIG.author, bins: Object.fromEntries(team.map((a) => [a.id, found[a.id].command])), ask, emit: print, planner: v.planner,
-    test: v.test, setup: v.setup, review: v.review, fix: v.fix, compare: v.compare, autoMerge: v.merge, files, skills: { chosen: (v.skill ?? []).map((x) => x.toLowerCase()) }, planOnly: v['plan-only'], yes: v.yes,
+  const common = { repo: v.repo ?? process.cwd(), agents: team, author: CONFIG.author, bins: Object.fromEntries(team.map((a) => [a.id, found[a.id].command])), ask, emit: print, planner: v.planner,
+    test: v.test, setup: v.setup, review: v.review, fix: v.fix, compare: v.compare, autoMerge: v.merge, findTests: true, maxTokens: Number(v['max-tokens']) || 0, record: recordOf(ids), skills: { chosen: (v.skill ?? []).map((x) => x.toLowerCase()) }, planOnly: v['plan-only'], yes: v.yes,
     idleMs: minutes * 60000, models: Object.fromEntries(ids.map((a) => [a, v[`${a}-model`]])),
     efforts: Object.fromEntries(ids.map((a) => [a, v[`${a}-effort`]])), accounts,
-  });
+  };
+  const task = positionals.join(' ');
+  let result = await orchestrate({ ...common, runId, task, files, options: {} });
+  // A big task goes on stage by stage, each with its own plan.
+  for (let id = runId, now = { task }; result.status === 'merged' && (now = nextStage(result.plan, now.stage, task));) {
+    console.log(`\n${now.task.split('\n')[0]}`);
+    const parent = id;
+    id = newRunId();
+    interrupted = () => `Stopped. To delete what this run left:\n  ${cleanCommand(id)}`;
+    result = await orchestrate({ ...common, ...now, runId: id, parent, options: {} });
+  }
   console.log(`\nTo delete this run and its branches:\n  ${cleanCommand(runId)}`);
   return ['failed', 'conflict'].includes(result.status) ? 1 : 0;
 }

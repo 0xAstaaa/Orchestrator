@@ -137,6 +137,29 @@ describe('server', { concurrency: 3 }, () => {
     await a.watch(next.id, isAsk('plan'));
     assert.ok((await a.get('/api/stats')).claude.ms > 0);
   });
+  it('goes on with the next stage after a merge, and can undo one', async (t) => {
+    const a = await app(t);
+    const last = plan(sub('z', 'codex', ['z.txt'], 'WRITE z.txt Z'));
+    const first = { ...two, next_stages: [{ title: 'More', goal: JSON.stringify([last]) }] };
+    const { id } = await a.start(first, { maxTokens: 5000000 });
+    const answer = async (run, kind, from = 0) => { const q = (await a.watch(run, (e) => isAsk(kind)(e) && e.n > from)).at(-1); await a.post(`/api/runs/${run}/answer`, { ask: q.n, yes: true }); return q.n; };
+    await answer(id, 'plan');
+    await answer(id, 'merge');
+    await a.watch(id, () => false);
+    let next; // it starts a moment after the merge
+    for (let i = 0; i < 200 && !(next = (await a.get('/api/state')).runs.find((r) => r.parent === id)); i++) await new Promise((r) => setTimeout(r, 50));
+    assert.equal(next.stage, 2);
+    assert.match(next.task, /^Stage 2: More/);
+    const [run] = await a.watch(next.id, (e) => e.type === 'run');
+    assert.deepEqual([run.stage, run.maxTokens], [{ n: 2 }, 5000000]);
+    assert.equal((await a.post(`/api/runs/${id}/undo`)).code, 400); // the project is busy
+    await a.post(`/api/runs/${next.id}/stop`);
+    await a.watch(next.id, () => false);
+    assert.equal((await a.post(`/api/runs/${id}/undo`)).code, 200);
+    assert.ok(!a.x.has('a.txt'));
+    const old = (await a.get('/api/state')).runs.find((r) => r.id === id);
+    assert.deepEqual([old.status, old.next], ['undone', null]);
+  });
   it('stops a working agent', async (t) => {
     const a = await app(t);
     const { id } = await a.start(plan(sub('a', 'claude', ['a.txt'], 'SAY ready\nSLEEP 60000')));

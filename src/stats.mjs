@@ -28,3 +28,11 @@ export function addStats(all) {
   for (const one of all) for (const [id, s] of Object.entries(one)) for (const [k, v] of Object.entries(s)) (total[id] ??= {})[k] = (total[id][k] ?? 0) + v;
   return total;
 }
+
+/** What a planner should know about how agents did. A few parts say nothing, so those are left out. */
+export function recordText(stats, ids) {
+  return ids.filter((id) => stats?.[id]?.parts >= 3).map((id) => {
+    const s = stats[id], percent = (a, b) => `${Math.round((a / b) * 100)}%`;
+    return `- "${id}": ${s.parts} parts, ${percent(s.failed, s.parts)} failed${s.checked >= 3 ? `, ${percent(s.clean, s.checked)} passed the first cross-check` : ''}${s.tried >= 3 ? `, picked in ${percent(s.picked, s.tried)} of comparisons` : ''}${s.ms ? `, ${Math.max(1, Math.round(s.ms / s.parts / 60000))} min per part` : ''}`;
+  }).join('\n');
+}

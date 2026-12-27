@@ -163,7 +163,7 @@ export function makeReader(engine, { cwd, act, committed, hideJson }) {
  * With `tree` it may edit that copy and commit to it; otherwise it can only read.
  * With a schema, `data` holds the parsed JSON answer.
  */
-export async function callAgent(def, { command, author, cwd, prompt, tree, inbox, files = [], readable = [], schema, model, effort, env: accountEnv, timeoutMs, idleMs, workDir, name, act = () => {}, committed = () => {}, signal }) {
+export async function callAgent(def, { command, author, cwd, prompt, tree, inbox, files = [], readable = [], schema, model, effort, env: accountEnv, timeoutMs, idleMs, workDir, name, act = () => {}, committed = () => {}, spending = () => {}, signal }) {
   const [file, ...prefix] = command;
   const logFile = path.join(workDir, `${name}.log`);
   const env = { ...(accountEnv ?? agentEnv()) };
@@ -173,10 +173,15 @@ export async function callAgent(def, { command, author, cwd, prompt, tree, inbox
     // Some programs stop early when something is refused. An unusable answer gets one more try.
     return schema && !first.ok && !first.limit && /requested format/.test(first.error) ? callOther() : first;
   }
+  const seen = new Map(); // answer id -> its tokens so far
   const read = makeReader(engine, { cwd, act, committed, hideJson: Boolean(schema) });
   let resetsAt, blocked = false, complaint, usage;
   const onLine = (line) => {
     read(line);
+    if (engine === 'claude' && line.includes('"usage"')) try {
+      const m = JSON.parse(line), u = m.type === 'assistant' && m.message?.usage;
+      if (u) { seen.set(m.message.id, (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.output_tokens ?? 0)); spending([...seen.values()].reduce((a, b) => a + b, 0)); }
+    } catch { /* not a message */ }
     if (!/rate_limit_event|"error"|turn\.(failed|completed)/.test(line)) return;
     try {
       const m = JSON.parse(line);
@@ -269,7 +274,7 @@ export async function callAgent(def, { command, author, cwd, prompt, tree, inbox
     }
     // It has no way to tell when it commits, so look now and then.
     const timer = tree && !def.sandbox && setInterval(committed, 3000);
-    const r = def.sandbox ? await runInSandbox(def, { args: raw, words, usesFile, cwd, tree, readable, workDir, name, inbox, committed, identity: tree ? await identityEnv(tree.dir, author) : {}, env: Object.fromEntries(Object.keys(def.env ?? {}).map((k) => [k, env[k] ?? ''])), timeoutMs, idleMs, logFile, onLine: reader.line, signal }) : await run(file, [...prefix, ...args], { cwd, env, input: usesFile ? '' : words, timeoutMs, idleMs, logFile, onLine: reader.line, signal });
+    const r = def.sandbox ? await runInSandbox(def, { args: raw, words, usesFile, cwd, tree, readable, workDir, name, inbox, committed, identity: tree ? await identityEnv(tree.dir, author) : {}, env: Object.fromEntries(Object.keys(def.env ?? {}).map((k) => [k, env[k] ?? ''])), timeoutMs, idleMs, logFile, onLine: (l) => { reader.line(l); const u = reader.usage(); if (u) spending(u.input + u.output); }, signal }) : await run(file, [...prefix, ...args], { cwd, env, input: usesFile ? '' : words, timeoutMs, idleMs, logFile, onLine: (l) => { reader.line(l); const u = reader.usage(); if (u) spending(u.input + u.output); }, signal });
     clearInterval(timer);
     const tail = r.stdout.split('\n').at(-1);
     if (tail) reader.line(tail);
