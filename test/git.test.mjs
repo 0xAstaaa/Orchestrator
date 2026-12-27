@@ -19,6 +19,16 @@ describe('git', { concurrency: 4 }, () => {
     assert.equal(x.g('worktree', 'list').split('\n').length, 1);
     assert.equal(x.g('status', '--porcelain'), '');
   });
+  it('keeps every commit in the user’s name, even when an agent changes git’s settings', async (t) => {
+    const x = setup(t);
+    x.g('config', 'alias.st', 'status');
+    const before = x.g('config', '--local', '--list');
+    const r = await x.go(plan(sub('a', 'codex', ['a.txt'], 'RENAME agent\nWRITE a.txt A\nCOMMIT One | First.\nWRITE a.txt AA'), sub('b', 'claude', ['b.txt'], 'WRITE b.txt B', ['a'])));
+    assert.equal(r.status, 'merged', r.error);
+    assert.deepEqual([...new Set(x.g('log', '--all', '--format=%an <%ae>|%cn <%ce>').split('\n'))], ['Test <test@example.com>|Test <test@example.com>']);
+    assert.equal(x.g('config', '--local', '--list'), before);
+    assert.match(x.of('note').map((e) => e.text).join(), /Codex changed git settings of your project \(user\.name, user\.email, core\.editor\)/);
+  });
   it('picks another name when the branch exists', async (t) => {
     const x = setup(t);
     x.g('branch', 'claude-a');

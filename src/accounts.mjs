@@ -167,7 +167,7 @@ async function claudeModels(command, env) {
       models = m.response?.response?.models ?? [];
       return true;
     });
-  return models.filter((m) => m.value !== 'default').map((m) => ({ id: m.value, name: m.displayName, efforts: m.supportedEffortLevels ?? [] }));
+  return models.filter((m) => m.value !== 'default').map((m) => ({ id: m.value, name: m.displayName, about: m.description || undefined, older: m.overflow || undefined, efforts: m.supportedEffortLevels ?? [] }));
 }
 
 /** The model list of a service, in the form nearly all of them use. */
@@ -232,7 +232,7 @@ export async function checkAccount(def, command, env, cwd) {
   if (!account) return { signedIn: false };
   return {
     signedIn: true, email: account.email, plan: account.planType, windows: readCodexUsage(limits),
-    models: fixed ?? models.filter((m) => !m.hidden).map((m) => ({ id: m.id, name: m.displayName, efforts: (m.supportedReasoningEfforts ?? []).map((e) => e.reasoningEffort ?? e) })),
+    models: fixed ?? models.filter((m) => !m.hidden).map((m) => ({ id: m.id, name: m.displayName, about: m.description || undefined, efforts: (m.supportedReasoningEfforts ?? []).map((e) => e.reasoningEffort ?? e) })),
   };
 }
 

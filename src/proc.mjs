@@ -69,3 +69,21 @@ export async function killLeftovers(runId) {
   const script = `Get-CimInstance Win32_Process -Filter "${names}" | Where-Object { $_.CommandLine -match 'runs[\\\\/]+${runId}' -and $_.ProcessId -ne ${process.pid} } | ForEach-Object { taskkill /PID $_.ProcessId /T /F }`;
   await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { timeoutMs: 30000 });
 }
+
+/**
+ * Listen on a free port of this computer that a browser accepts. Browsers never open some ports up to 10080, and a
+ * system that is asked for any port may give those, many in a row. So the port is chosen here.
+ */
+export async function listenAnywhere(server, choose = () => 20000 + Math.floor(Math.random() * 40000)) {
+  let last;
+  for (let i = 0; i < 100; i++) {
+    const port = choose();
+    last = await new Promise((resolve) => {
+      const failed = (e) => { server.off('listening', ready); resolve(e); }, ready = () => { server.off('error', failed); resolve(null); };
+      server.once('error', failed).once('listening', ready).listen(port, '127.0.0.1');
+    });
+    if (!last) return port;
+    if (!['EADDRINUSE', 'EACCES'].includes(last.code)) throw last;
+  }
+  throw last;
+}

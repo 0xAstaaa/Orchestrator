@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { listenAnywhere } from '../src/proc.mjs';
 import { checkAccount, openAccounts, readModelList } from '../src/accounts.mjs';
 import { jsonIn, makeLooseReader } from '../src/agents.mjs';
 import { addPreset, readConfig, setPermissions } from '../src/config.mjs';
@@ -76,7 +77,7 @@ describe('config', () => {
     const x = setup(t, { git: false });
     let given;
     const server = http.createServer((req, res) => { given = req.headers.authorization; res.writeHead(given === 'Bearer k1' ? 200 : 401, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ data: [{ id: 'deepseek-flash' }, { id: 'deepseek-v9', display_name: 'V9' }] })); });
-    await new Promise((r) => { server.listen(0, '127.0.0.1', r); });
+    await listenAnywhere(server);
     t.after(() => server.close());
     write(x, { agents: { deepseek: { key: '${TEST_KEY}', modelsUrl: `http://127.0.0.1:${server.address().port}/models` } } });
     const [def] = readConfig(x.home).agents, look = () => checkAccount(def, ['x'], {}, x.home);

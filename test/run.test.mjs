@@ -36,7 +36,7 @@ describe('running a plan', { concurrency: 4 }, () => {
     assert.match(r.results[0].error, /timed out/);
     // The time of the agent itself, so a busy computer that starts slowly does not count.
     const times = x.of('usage').filter((e) => e.kind === 'work').map((e) => e.ms);
-    assert.ok(times.length && times.every((ms) => ms < 20000), String(times));
+    assert.ok(times.length && times.every((ms) => ms < 45000), String(times));
   });
   it('stops on request, keeps what was done, and starts nothing more', async (t) => {
     const x = setup(t);

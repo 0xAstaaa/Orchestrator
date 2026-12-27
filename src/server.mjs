@@ -7,10 +7,15 @@ import { PRESETS, addPreset, canPlan, readConfig, setPermissions } from './confi
 import { openAccounts, checkAccount, hasAccounts, openWindow, openTerminal, openFile, EFFORT, MODEL_NAME } from './accounts.mjs';
 import { findAgent, locate } from './find.mjs';
 import { UserError, inspectFolder, tryGit } from './git.mjs';
-import { findGh, githubState, openPullRequest, pushProject } from './github.mjs';
+import { findGh, githubState, openIssues, openPullRequest, pushProject } from './github.mjs';
 import { levelOf, levelsOf } from './permissions.mjs';
-import { editedPlan, nextStage, planProblems } from './plan.mjs';
+import { openMemory } from './memory.mjs';
+import { PICTURE } from './pictures.mjs';
+import { editedPlan, nextStage, planProblems, taskOf } from './plan.mjs';
+import { listenAnywhere } from './proc.mjs';
 import { openQueue, openUploads } from './queue.mjs';
+import { nextTime, openSchedule } from './schedule.mjs';
+import { openSide } from './side.mjs';
 import { sandboxLogin, sandboxState } from './sandbox.mjs';
 import { addStats, readStats, recordText } from './stats.mjs';
 import { listSkills, readSkill, removeSkill, saveSkill } from './skills.mjs';
@@ -54,10 +59,10 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
   const known = () => { if (seen !== readConfig(home).stamp) { refreshAgents().catch((e) => console.error(e)); return undefined; } return agents; };
   refreshAgents().catch((e) => console.error(e));
   const runsDir = path.join(home, 'runs');
-  const accounts = openAccounts(home);
+  const accounts = openAccounts(home), side = openSide(runsDir);
   accounts.sweep();
-  const queue = openQueue(home), uploads = openUploads(home);
-  uploads.sweep(new Set(queue.list().flatMap((q) => q.files ?? [])));
+  const queue = openQueue(home), uploads = openUploads(home), schedule = openSchedule(home), memory = openMemory(home);
+  uploads.sweep(new Set([...queue.list(), ...schedule.list()].flatMap((q) => q.files ?? [])));
   let checkedFor, lastLook = 0;
   const checked = new Map(); // account id -> { at, status, busy }
 
@@ -98,7 +103,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     const lost = !ENDED.includes(r.status) && !active.has(id) && (r.pid === process.pid || !alive(r.pid));
     const status = lost ? 'interrupted' : r.status;
     const live = active.get(id);
-    return { id, task: r.task, root: r.root, created: r.created, status, live: Boolean(live), parent: r.parent, stage: r.stage?.n, asking: live ? [...live.answers.values()][0]?.kind ?? null : null, next: live ? null : nextStep(r, status) };
+    return { id, task: r.task, root: r.root, created: r.created, status, live: Boolean(live), parent: r.parent, stage: r.stage?.n, question: r.options?.question || undefined, asking: live ? [...live.answers.values()][0]?.kind ?? null : null, next: live ? null : nextStep(r, status) };
   };
   const listRuns = () => (fs.existsSync(runsDir) ? fs.readdirSync(runsDir) : []).filter(isRunId)
     .flatMap((id) => { try { return [summary(id)]; } catch { return []; } }).sort((a, b) => b.created - a.created);
@@ -121,6 +126,8 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     agents: Array.isArray(b.agents) ? b.agents.map(String).filter((x) => defOf(x)) : b.accounts ? Object.keys(b.accounts).filter((x) => defOf(x)) : undefined,
     planner: defOf(b.planner) ? b.planner : undefined, test: text(b.test), setup: text(b.setup),
     review: Boolean(b.review), fix: Boolean(b.fix), auto: Boolean(b.auto), compare: Boolean(b.compare), supervise: Boolean(b.supervise) && !b.compare, findTests: b.findTests !== false, maxTokens: Math.max(0, Math.min(1e10, Math.round(Number(b.maxTokens) || 0))), autoMerge: Boolean(b.autoMerge),
+    askFirst: b.askFirst !== false, pictures: b.pictures !== false, question: b.question === true,
+    issue: Number.isInteger(b.issue?.number) && b.issue.number > 0 ? { number: b.issue.number } : undefined,
     skills: (Array.isArray(b.skills) ? b.skills : []).map(String).slice(0, 50), autoSkills: Boolean(b.autoSkills),
   });
   /** Runs from before options were kept: read what they used from their history. */
@@ -130,7 +137,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     const e = history(id).find((x) => x.type === 'run') ?? {};
     return { ...accounts.last(), planner: e.planner, test: e.test, review: e.review, fix: true };
   };
-  const free = (root) => { if ([...active.values()].some((r) => r.root === root)) throw new UserError('A task is already running in this project. Wait for it, or stop it first.'); };
+  const free = (root) => { if ([...active.values()].some((r) => r.root === root && !r.question)) throw new UserError('A task is already running in this project. Wait for it, or stop it first.'); };
 
   async function start(b) {
     const task = String(b.task ?? '').trim(), attached = (Array.isArray(b.files) ? b.files : []).map(String).slice(0, 10);
@@ -139,14 +146,15 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     if (b.parent !== undefined) {
       const before = summary(String(b.parent));
       if (!['merged', 'kept', 'reported'].includes(before.status)) throw new UserError('Finish this task first.');
+      const was = optionsOf(before.id), next = defOf(b.agent) && canPlan(defOf(b.agent)) ? { planner: b.agent, agents: was.agents && [...new Set([...was.agents, b.agent])] } : {};
       return launch({ id: newRunId(), task, folder: before.root, // Extra permissions were given for one task, so a follow-up starts without them.
-        options: { ...withModels(optionsOf(before.id), b.models), compare: false, permissions: {} }, parent: before.id, agreed: b.agreed, files: attached });
+        options: { ...withModels({ ...was, ...next }, b.models), compare: false, question: b.question === true, permissions: {} }, parent: before.id, agreed: b.agreed, files: attached });
     }
     if (!String(b.folder ?? '').trim()) throw new UserError('Choose a project folder first.');
     const options = cleanOptions(b);
-    const { planner: _p, test: _t, setup: _s, compare: _c, supervise: _v, permissions: _l, ...last } = options;
+    const { planner: _p, test: _t, setup: _s, compare: _c, supervise: _v, question: _q, issue: _i, permissions: _l, ...last } = options;
     const { root } = await inspectFolder(String(b.folder).trim());
-    if (b.queue === true && [...active.values()].some((r) => r.root === root)) {
+    if (b.queue === true && !options.question && [...active.values()].some((r) => r.root === root && !r.question)) {
       accounts.remember(last);
       return { queued: queue.add({ task, root, options, agreed: b.agreed, files: attached }).id };
     }
@@ -170,9 +178,11 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     return launch({ id, task: r.task, folder: r.root, options: withModels(r.options, models), resume: true });
   }
 
-  async function launch({ id, task, folder: input, options, parent, stage, agreed, files = [], resume: again = false }) {
+  async function launch({ id, task, folder: input, options, parent, stage, agreed, files = [], resume: again = false, unattended = false }) {
     const folder = await inspectFolder(input);
-    free(folder.root);
+    // A question only reads, so it does not have to wait for a task, and no task waits for it.
+    const mayStart = () => { if (!options.question) free(folder.root); };
+    mayStart();
     const { author } = readConfig(home);
     let a = known();
     if (!a || (options.agents ?? defs().map((d) => d.id)).some((x) => !a[x]?.ok)) a = await refreshAgents();
@@ -184,15 +194,23 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     const signedIn = await Promise.all(team.map((d) => loginStatus(d, a[d.id].command, chosen[d.id].env)));
     const out = team.filter((_, i) => !signedIn[i]);
     if (out.length) throw new UserError(`${out.map((d) => (d.key ? `${d.name} has no key yet.` : `The ${d.name} account "${chosen[d.id].name}" is not signed in.`)).join(' ')} Open Agents to fix this, or leave it out of this task.`);
-    free(folder.root);
-    for (const d of team.filter((x) => x.settings && !options.models[x.id])) {
+    mayStart();
+    const models = { ...options.models }, modelChoices = {};
+    for (const d of team.filter((x) => models[x.id] === 'auto')) {
+      models[d.id] = undefined;
+      const k = chosen[d.id].id;
+      if (!checked.get(k)?.status) await checkOne(k);
+      const list = (checked.get(k)?.status?.models ?? []).filter((m) => !m.older).slice(0, 12);
+      if (list.length > 1) modelChoices[d.id] = list.map(({ id: m, about, name, efforts }) => ({ id: m, about: about ?? name, efforts }));
+    }
+    for (const d of team.filter((x) => x.settings && !models[x.id])) {
       if (!checked.get(chosen[d.id].id)?.status) await checkOne(chosen[d.id].id);
       const { noModel } = checked.get(chosen[d.id].id)?.status ?? {};
       if (noModel) throw new UserError(`${d.name} is set to the model ${noModel}, which is not available. Open ${d.name} next to the task and choose another model, or leave it out of this task.`);
     }
-    free(folder.root);
+    mayStart();
     const stopper = new AbortController();
-    const run = { root: folder.root, parent, accounts: team.map((d) => chosen[d.id].id), team: team.map((d) => d.id), answers: new Map(), listeners: new Set(), control: {} };
+    const run = { root: folder.root, question: options.question, parent, accounts: team.map((d) => chosen[d.id].id), team: team.map((d) => d.id), answers: new Map(), listeners: new Set(), control: {} };
     run.stop = () => { stopper.abort(); for (const q of run.answers.values()) q.resolve(false); };
     active.set(id, run);
     let begun;
@@ -201,9 +219,10 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     run.finished = orchestrate({
       runId: id, task, repo: folder.root, home, userHome, agreed, parent, stage, resume: again, options: { ...options, agents: run.team }, signal: stopper.signal, control: run.control,
       agents: team, author, bins: Object.fromEntries(team.map((d) => [d.id, a[d.id].command])),
-      planner: options.planner, test: options.test, setup: options.setup, review: options.review, fix: options.fix, yes: options.auto, compare: options.compare, supervise: options.supervise, autoMerge: options.autoMerge, findTests: options.findTests, maxTokens: options.maxTokens, record: recordText(allStats(), run.team), files: uploads.find(files),
-      skills: { chosen: options.skills, auto: options.autoSkills }, accounts: chosen, models: options.models, efforts: options.efforts,
-      ask: (kind, askId) => new Promise((resolve) => { run.answers.set(askId, { kind, resolve }); }),
+      planner: options.planner, test: options.test, setup: options.setup, review: options.review, fix: options.fix, yes: (options.auto || unattended) && !options.issue, compare: options.compare, supervise: options.supervise, autoMerge: options.autoMerge && !options.issue, findTests: options.findTests, maxTokens: options.maxTokens, record: recordText(allStats(), run.team), files: uploads.find(files),
+      skills: { chosen: options.skills, auto: options.autoSkills }, mayAsk: options.askFirst && !unattended, pictures: options.pictures, question: options.question, issue: options.issue, modelChoices, accounts: chosen, models, efforts: options.efforts,
+      // Nobody is there for a scheduled task, so every question gets the careful answer: no.
+      ask: unattended ? async () => false : (kind, askId) => new Promise((resolve) => { run.answers.set(askId, { kind, resolve }); }),
       emit: (event) => { begun(); for (const send of run.listeners) send(event); },
     }).then((r) => { result = r; }).catch((e) => { problem = e; }).finally(async () => {
       begun();
@@ -212,14 +231,14 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
       // The next stage of a big task goes before anything that waits. It shows its own plan first.
       // Finishing the rest of a merged stage later does not start the next one twice.
       const already = () => queue.list().some((q) => q.parent === id && q.stage) || listRuns().some((r) => r.parent === id && r.stage);
-      const next = result?.status === 'merged' && !closing && !already() && nextStage(result.plan, readRun(id, home).stage, task);
+      const next = result?.status === 'merged' && !closing && !already() && nextStage(result.plan, readRun(id, home).stage, taskOf(readRun(id, home)));
       let started = false;
       if (next) {
         const item = { task: next.task, root: run.root, options: { ...options, agents: run.team }, parent: id, stage: next.stage };
-        await launch({ id: newRunId(), folder: run.root, ...item }).then(() => { started = true; }, (e) => { queue.putBack(queue.take(queue.add(item).id), e.message); });
+        await launch({ id: newRunId(), folder: run.root, unattended, ...item }).then(() => { started = true; }, (e) => { queue.putBack(queue.take(queue.add(item).id), e.message); });
       }
       for (const send of run.listeners) send(null);
-      if (!started) startNext(run.root);
+      if (!started && !run.question) startNext(run.root);
     });
     await started; // now its files exist, so the page can open it
     if (problem) throw problem;
@@ -233,6 +252,54 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
       if (counted.get(id)?.stamp !== mtimeMs) counted.set(id, { stamp: mtimeMs, stats: readStats(history(id)) });
       return counted.get(id).stats;
     }));
+  }
+
+  /** Start what is due. A time that passed while Orchestrator was closed counts once. */
+  let looking = false;
+  async function runDue() {
+    if (looking || closing) return;
+    looking = true;
+    try {
+      for (const s of schedule.list().filter((x) => !x.paused && x.next <= Date.now())) {
+        if ([...active.values()].some((r) => r.root === s.root && !r.question)) continue; // when the project is free
+        const last = { at: Date.now() };
+        try {
+          const f = await inspectFolder(s.root);
+          if (!s.options.question && f.state !== 'ready') throw new UserError(f.state === 'unsaved' ? 'Skipped, because the project had unsaved changes.' : 'Skipped, because the project has no git yet. Run one task in it first.');
+          last.run = (await launch({ id: newRunId(), task: s.task, folder: s.root, options: cleanOptions({ ...s.options, compare: false }), agreed: undefined, files: s.files, unattended: true })).id;
+        } catch (e) { last.problem = e.message; }
+        try { schedule.change(s.id, (x) => { x.last = last; x.next = nextTime(x); }); } catch { /* removed meanwhile */ }
+      }
+    } finally { looking = false; }
+  }
+  const clock = setInterval(() => runDue().catch((e) => console.error(e)), 20000);
+  clock.unref();
+  async function addSchedule(b) {
+    const task = String(b.task ?? '').trim();
+    if (!task) throw new UserError('Describe the task first.');
+    if (b.issue) throw new UserError('A task from an issue needs you to look at its plan, so it cannot be scheduled.');
+    if (!String(b.folder ?? '').trim()) throw new UserError('Choose a project folder first.');
+    const options = cleanOptions({ ...b, compare: false, issue: undefined });
+    if (!options.maxTokens) throw new UserError('Set a token limit first, because nobody watches a scheduled task.');
+    const { root } = await inspectFolder(String(b.folder).trim()), files = (Array.isArray(b.files) ? b.files : []).map(String).slice(0, 10);
+    uploads.find(files);
+    return schedule.add({ task, root, options, files, every: b.every, at: b.at, day: b.day });
+  }
+
+  /** A question about a task, beside it. */
+  async function askSide(id, b) {
+    if (side.list(id).busy) throw new UserError('Wait for the answer first, or stop it.');
+    const info = readRun(id, home), options = info.options ?? {}, a = known() ?? await refreshAgents();
+    const can = defs().filter((d) => canPlan(d) && a[d.id]?.ok);
+    const def = can.find((d) => d.id === b.agent) ?? can.find((d) => d.id === (history(id).find((e) => e.type === 'run')?.planner)) ?? can[0];
+    if (!def) throw new UserError('No agent is ready that can read without changing files.');
+    const k = accounts.get(options.accounts?.[def.id] ?? `${def.id}-main`), env = accounts.env(k.id), model = options.models?.[def.id];
+    if (!(await loginStatus(def, a[def.id].command, env))) throw new UserError(`${def.name} is not signed in. Choose another agent.`);
+    side.ask(id, {
+      question: b.text, root: info.root, info, events: history(id), copies: (info.trees ?? []).filter((d) => fs.existsSync(d)),
+      who: { def, command: a[def.id].command, env, model: model === 'auto' ? undefined : model, effort: options.efforts?.[def.id] },
+    });
+    return side.list(id);
   }
 
   /** The folder that holds a task's result: its own copy until it is merged, then the project. */
@@ -257,7 +324,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     if (b.action !== 'pr' || r.status !== 'kept') throw new UserError('That cannot be sent.');
     const { plan } = history(id).findLast((e) => e.type === 'plan');
     const parts = plan.subtasks.map((s) => `- ${s.title} `).join('\n');
-    return openPullRequest(r.root, gh, { branch: r.combined, base: r.branch, title: r.task.split('\n')[0].slice(0, 70), body: `${plan.rewritten_task}\n\nParts:\n${parts}\n` });
+    return openPullRequest(r.root, gh, { branch: r.combined, base: r.branch, title: r.task.split('\n')[0].slice(0, 70), body: `${plan.rewritten_task}\n\nParts:\n${parts}\n${r.options?.issue ? `\nCloses #${r.options.issue.number}\n` : ''}` });
   }
 
   function listFolders(input) {
@@ -307,7 +374,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
   }
 
   async function route(req, res, url) {
-    const [, api, area, id, action] = url.pathname.split('/');
+    const [, api, area, id, action, more] = url.pathname.split('/');
     if (api !== 'api') return null;
     if (req.method === 'GET') {
       if (area === 'state') {
@@ -321,6 +388,11 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
         };
       }
       if (area === 'stats') return allStats();
+      if (area === 'memory') return { projects: memory.all() };
+      if (area === 'schedule') return { tasks: schedule.list().map(({ options, files, ...s }) => ({ ...s, maxTokens: options.maxTokens, autoMerge: options.autoMerge && Boolean(options.test), supervise: options.supervise, question: options.question,
+        // More than the standard permissions are a standing grant here, so they are always shown.
+        wide: defs().filter((d) => !options.agents || options.agents.includes(d.id)).flatMap((d) => { const l = levelOf(d, options.permissions?.[d.id]); return ['commands', 'full'].includes(l) ? [`${d.name}: ${levelsOf(d).find((x) => x.id === l)?.name ?? l}`] : []; }) })) };
+      if (area === 'issues') return { issues: await openIssues((await inspectFolder(url.searchParams.get('folder') || '.')).root, gh) };
       if (area === 'config') {
         const have = new Set(defs().map((d) => d.id));
         return { file: readConfig(home).file, presets: Object.entries(PRESETS).filter(([x]) => !have.has(x)).map(([x, p]) => ({ id: x, name: p.name, found: locate({ ...p, id: x }).length > 0, key: p.key?.match(/\w+/)?.[0], through: p.engine === 'claude' ? 'Claude' : undefined })) };
@@ -329,6 +401,15 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
       if (area === 'folders') return listFolders(url.searchParams.get('path'));
       if (area === 'inspect') { const f = await inspectFolder(url.searchParams.get('path') || '.'); return { ...f, changes: f.changes.slice(0, 20), count: f.changes.length }; }
       if (area === 'runs' && isRunId(id ?? '') && action === 'events') { readRun(id, home); stream(req, res, id); return undefined; }
+      if (area === 'runs' && isRunId(id ?? '') && action === 'pictures') {
+        if (!PICTURE.test(more ?? '')) return null;
+        const file = path.join(runsDir, id, 'pictures', more);
+        if (!fs.existsSync(file)) return null;
+        res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'private, max-age=86400' });
+        res.end(fs.readFileSync(file));
+        return undefined;
+      }
+      if (area === 'runs' && isRunId(id ?? '') && action === 'side') { readRun(id, home); return side.list(id); }
       if (area === 'runs' && isRunId(id ?? '') && action === 'github') return githubState(readRun(id, home).root, gh);
       if (area === 'skills' && id) return readSkill(home, id);
       if (area === 'skills') {
@@ -340,6 +421,28 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     if (req.method === 'POST' && area === 'files') {
       const body = await readBody(req, 28 * 1024 * 1024); // 20 MB, written as text
       return uploads.add(body.name, body.data);
+    }
+    if (req.method === 'POST' && area === 'memory') {
+      const body = await readBody(req);
+      if (action === 'remove') { memory.remove(id); return {}; }
+      if (id) { memory.change(id, body.text); return {}; }
+      const { root } = await inspectFolder(String(body.folder ?? '').trim() || '.');
+      if (!memory.add(root, body.text, 'you')) throw new UserError('That is empty, or already there.');
+      return {};
+    }
+    if (req.method === 'POST' && area === 'schedule') {
+      const body = await readBody(req);
+      if (!id) return { id: (await addSchedule(body)).id };
+      if (action === 'remove') { schedule.remove(id); return {}; }
+      if (action === 'pause') { schedule.change(id, (s) => { s.paused = body.paused === true; s.next = nextTime(s); }); return {}; }
+      if (action !== 'start') return null;
+      const item = schedule.list().find((s) => s.id === id);
+      if (item) free(item.root);
+      schedule.change(id, (s) => { s.next = Date.now(); s.paused = false; });
+      await runDue();
+      const { last } = schedule.list().find((s) => s.id === id) ?? {};
+      if (last?.problem) throw new UserError(last.problem);
+      return { id: last?.run };
     }
     if (req.method === 'POST' && area === 'queue') {
       if (action === 'remove') { queue.take(id); return {}; }
@@ -390,9 +493,11 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
       if (action === 'delete') {
         if (run || summary(id).status !== 'interrupted' && !ENDED.includes(summary(id).status)) throw new UserError('Stop this task before deleting it.');
         if ([...active.values()].some((r) => r.parent === id)) throw new UserError('A follow-up of this task is still running. Wait for it, or stop it first.');
+        await side.stop(id);
         await clean(id, home);
         return {};
       }
+      if (action === 'side') { if (body.stop) { await side.stop(id); return {}; } return askSide(id, body); }
       if (action === 'continue') return resume(id, body.models);
       if (action === 'undo') {
         free(readRun(id, home).root);
@@ -402,6 +507,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
       if (action === 'try') return tryOut(id, body.command);
       if (action === 'github') return sendToGithub(id, body);
       if (!run) throw new UserError('This task is no longer running.');
+      if (action === 'handover') { run.control.handOver(String(body.lane), String(body.to)); return {}; }
       if (action === 'message') { run.control.message(body.lane, body.text); return {}; }
       if (action === 'stop') { run.stop(); return {}; }
       if (action === 'answer') {
@@ -415,6 +521,8 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
           reply = { plan: body.plan };
         }
         run.answers.delete(body.ask);
+        if (answer.kind === 'merge' && Array.isArray(body.comments) && body.comments.length) reply = { comments: body.comments };
+        if (answer.kind === 'questions' && Array.isArray(body.answers)) reply = { answers: body.answers };
         answer.resolve(reply ?? (answer.kind === 'rejected' ? ['again', 'use'].includes(body.choice) && body.choice : answer.kind === 'pick' ? String(body.pick ?? '') || false : answer.kind === 'limit' && (['other', 'wait'].includes(body.choice) || typeof body.to === 'string') || answer.kind === 'unfinished' && (body.choice === 'again' || typeof body.to === 'string') ? (body.to ? { to: body.to } : body.choice) : body.yes === true));
         return {};
       }
@@ -450,7 +558,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
       else res.end();
     }
   });
-  return { server, active, close: () => { closing = true; } };
+  return { server, active, close: () => { closing = true; clearInterval(clock); side.stopAll(); } };
 }
 
 async function readBody(req, max = 200000) {
@@ -466,16 +574,16 @@ async function readBody(req, max = 200000) {
 
 /** Start listening on `port`, or the next free one, or any: Windows can keep whole blocks of ports for itself. If the app already runs there, returns its address. */
 export async function listen(app, port) {
-  for (const p of port ? [...Array.from({ length: 20 }, (_, i) => port + i).filter((n) => n < 65536), 0] : [0]) {
+  for (const p of port ? Array.from({ length: 20 }, (_, i) => port + i).filter((n) => n < 65536) : []) {
     const error = await new Promise((resolve) => {
       const failed = (e) => { app.server.off('listening', ready); resolve(e); }, ready = () => { app.server.off('error', failed); resolve(null); };
       app.server.once('error', failed).once('listening', ready).listen(p, '127.0.0.1');
     });
-    const url = `http://127.0.0.1:${error ? p : app.server.address().port}`;
+    const url = `http://127.0.0.1:${p}`;
     if (!error) return { url, already: false };
     if (error.code !== 'EADDRINUSE' && error.code !== 'EACCES') throw error;
     const other = await fetch(url, { signal: AbortSignal.timeout(2000) }).catch(() => null);
     if (other?.headers.get('x-orchestrator')) return { url, already: true };
   }
-  throw new UserError('No free port was found.');
+  return { url: `http://127.0.0.1:${await listenAnywhere(app.server)}`, already: false };
 }

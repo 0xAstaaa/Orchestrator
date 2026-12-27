@@ -28,6 +28,34 @@ async function identity(cwd, author) {
 }
 export const checkIdentity = identity;
 
+/** Who the user is right now, as { name, email }. Asked before any agent starts, because an agent can change git's settings. */
+export async function whoIsUser(cwd, author) {
+  const e = await identityEnv(cwd, author);
+  return { name: e.GIT_AUTHOR_NAME, email: e.GIT_AUTHOR_EMAIL };
+}
+
+// Copies share the settings of the project they come from, so a change made in one would stay in the user's project.
+const GUARDED = /^(user|author|committer|core|commit|gpg|alias|credential|filter|include|includeif)\./;
+/** The project's own git settings that nobody but the user may change. */
+export async function readSettings(root) {
+  const { stdout } = await tryGit(root, 'config', '--local', '--list', '-z');
+  const all = new Map();
+  for (const line of stdout.split('\0').filter(Boolean)) {
+    const at = line.indexOf('\n'), key = at < 0 ? line : line.slice(0, at);
+    if (GUARDED.test(key)) all.set(key, [...all.get(key) ?? [], at < 0 ? null : line.slice(at + 1)]);
+  }
+  return all;
+}
+/** Put them back as they were. Returns the names of those that had changed. */
+export async function restoreSettings(root, before) {
+  const now = await readSettings(root), changed = [...new Set([...before.keys(), ...now.keys()])].filter((k) => JSON.stringify(before.get(k)) !== JSON.stringify(now.get(k)));
+  for (const k of changed) {
+    if (now.has(k)) await tryGit(root, 'config', '--local', '--unset-all', k);
+    for (const v of before.get(k) ?? []) await tryGit(root, 'config', '--local', '--add', k, v ?? 'true');
+  }
+  return changed;
+}
+
 /** The same, as environment variables for a program that commits by itself. */
 export async function identityEnv(cwd, author) {
   const m = (await git(cwd, ...await identity(cwd, author), 'var', 'GIT_AUTHOR_IDENT')).match(/^(.*) <(.*)> \d+ [+-]\d{4}$/);

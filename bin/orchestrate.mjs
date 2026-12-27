@@ -7,7 +7,7 @@ import { parseArgs } from 'node:util';
 import { readConfig } from '../src/config.mjs';
 import { UserError } from '../src/git.mjs';
 import { orchestrate, clean, cleanCommand, newRunId, defaultHome } from '../src/orchestrate.mjs';
-import { openAccounts, EFFORT, MODEL_NAME } from '../src/accounts.mjs';
+import { checkAccount, openAccounts, EFFORT, MODEL_NAME } from '../src/accounts.mjs';
 import { checkAgents, createApp, listen } from '../src/server.mjs';
 import { levelOf, levelsOf } from '../src/permissions.mjs';
 import { nextStage } from '../src/plan.mjs';
@@ -36,6 +36,7 @@ Terminal options
   --review               have each agent check the other's work
   --fix                  repair what the tests and the cross-check find, up to two rounds
   --max-tokens <number>  ask before the task uses more, e.g. 2000000
+  --question             only answer a question about the project; nothing is changed
   --supervise            the planner checks and tests every part, and hands out more work until the task is done
   --compare              every agent does the whole task, and you pick the best result
   --file <path>          attach a picture or another file; repeat it for more
@@ -73,6 +74,7 @@ async function ask(kind, _id, extra) {
   if (kind === 'pick') return askPick(extra);
   if (kind === 'unfinished') return askUnfinished(extra);
   if (kind === 'rejected') return askRejected(extra);
+  if (kind === 'questions') return askQuestions(extra);
   if (kind === 'rounds') console.log(`\nThe supervisor has handed out ${extra.rounds} rounds of work and wants to go on: ${extra.report}\nNext: ${extra.parts.join(', ')}`);
   if (!process.stdin.isTTY) { console.log(`${QUESTIONS[kind]} No (there is no keyboard to answer from)`); return false; }
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
@@ -97,6 +99,20 @@ async function askUnfinished({ title, error, others, waiting }) {
     const a = (await rl.question(`[c] continue this part, ${others.length ? `[o] let ${nameOf(others[0])} finish it, ` : ''}[N] go on without it: `)).trim().toLowerCase();
     return a === 'c' ? 'again' : a === 'o' && others.length ? { to: others[0] } : false;
   } finally { rl.close(); }
+}
+
+async function askQuestions({ questions }) {
+  if (!process.stdin.isTTY) return false;
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  rl.on('SIGINT', stop);
+  const answers = [];
+  try {
+    for (const q of questions) {
+      const a = (await rl.question(`\n${q.question}\n${q.options.map((o, i) => `  [${i + 1}] ${o}`).join('\n')}\nA number, your own words, or Enter to let it decide: `)).trim();
+      answers.push(/^\d$/.test(a) ? q.options[a - 1] ?? a : a);
+    }
+  } finally { rl.close(); }
+  return { answers };
 }
 
 async function askRejected({ title, times, issues }) {
@@ -137,7 +153,11 @@ function print(e) {
     for (const s of e.plan.subtasks) console.log(`  [${s.agent}] ${s.title}\n     branch: ${s.agent}-${s.id}\n     files: ${s.files.join(', ')}${s.depends_on.length ? `\n     after: ${s.depends_on.join(', ')}` : ''}${s.skills?.length ? `\n     skills: ${s.skills.join(', ')}` : ''}`);
     for (const [k, name] of [['setup_command', 'setup'], ['check_command', 'build check'], ['test_command', 'tests']]) if (e.plan[k]) console.log(`  ${name}: ${e.plan[k]}  (runs with your normal permissions)`);
     if (e.plan.next_stages?.length) console.log(`  Later stages: ${e.plan.next_stages.map((x) => x.title).join(', ')}`);
-  } else if (e.type === 'round') console.log(`\n${nameOf(e.by)}, the supervisor: ${e.finished ? 'the task is finished.' : `round ${e.round} is done, and there is more to do: ${e.parts.join(', ')}.`}\n${indent(e.report)}`);
+  } else if (e.type === 'said') console.log(`\n${e.text}\n`);
+  else if (e.type === 'learned') console.log(`Kept for later tasks here:${e.notes.map((n) => `\n    - ${n.text}`).join('')}`);
+  else if (e.type === 'pictures' && e.state !== 'running') console.log(e.error ?? `Pictures: ${e.pictures.map((p) => p.file).join(', ')}${e.problems.map((p) => `\n    - ${p}`).join('')}`);
+  else if (e.type === 'look') console.log(`${nameOf(e.by)} looked at the pictures: ${e.issues.length ? e.issues.map((i) => `\n    - ${i}`).join('') : 'nothing is broken'}`);
+  else if (e.type === 'round') console.log(`\n${nameOf(e.by)}, the supervisor: ${e.finished ? 'the task is finished.' : `round ${e.round} is done, and there is more to do: ${e.parts.join(', ')}.`}\n${indent(e.report)}`);
   else if (e.type === 'lane' && e.id === 'supervisor') { if (e.text) console.log(`Supervisor: ${e.text}`); }
   else if (e.type === 'lane') console.log(`-- ${e.id}: ${e.state}${e.error ? ` (${e.error})` : ''}`);
   else if (e.type === 'commands' && (e.check || e.test)) console.log(`Commands: ${[e.setup && `setup ${e.setup}`, e.check && `check ${e.check}`, e.test && `test ${e.test}`].filter(Boolean).join(', ')}`);
@@ -165,7 +185,7 @@ async function main() {
   let parsed;
   const s = { type: 'string' }, b = { type: 'boolean' };
   try {
-    parsed = parseArgs({ allowPositionals: true, options: { repo: s, test: s, setup: s, planner: s, agents: s, timeout: s, port: s, ...Object.fromEntries(CONFIG.agents.flatMap((a) => ['model', 'effort', 'account', 'permissions'].map((k) => [`${a.id}-${k}`, s]))), 'no-open': b, review: b, fix: b, 'max-tokens': s, supervise: b, compare: b, merge: b, file: { type: 'string', multiple: true }, skill: { type: 'string', multiple: true }, 'plan-only': b, yes: b, help: { type: 'boolean', short: 'h' } } });
+    parsed = parseArgs({ allowPositionals: true, options: { repo: s, test: s, setup: s, planner: s, agents: s, timeout: s, port: s, ...Object.fromEntries(CONFIG.agents.flatMap((a) => ['model', 'effort', 'account', 'permissions'].map((k) => [`${a.id}-${k}`, s]))), 'no-open': b, review: b, fix: b, 'max-tokens': s, supervise: b, question: b, compare: b, merge: b, file: { type: 'string', multiple: true }, skill: { type: 'string', multiple: true }, 'plan-only': b, yes: b, help: { type: 'boolean', short: 'h' } } });
   } catch (e) { throw new UserError(e.message); }
   const { values: v, positionals } = parsed;
   if (v.help) { console.log(HELP); return 0; }
@@ -226,9 +246,14 @@ async function main() {
 
   const runId = newRunId();
   interrupted = () => `Stopped. To delete what this run left:\n  ${cleanCommand(runId)}`;
+  const modelChoices = {};
+  await Promise.all(team.filter((a) => v[`${a.id}-model`] === 'auto').map(async (a) => {
+    const { models = [] } = await checkAccount(a, found[a.id].command, accounts[a.id]?.env, defaultHome());
+    modelChoices[a.id] = models.filter((m) => !m.older).slice(0, 12).map((m) => ({ id: m.id, about: m.about ?? m.name, efforts: m.efforts }));
+  }));
   const common = { repo: v.repo ?? process.cwd(), agents: team, author: CONFIG.author, bins: Object.fromEntries(team.map((a) => [a.id, found[a.id].command])), ask, emit: print, planner: v.planner,
-    test: v.test, setup: v.setup, review: v.review, fix: v.fix, compare: v.compare, supervise: v.supervise, autoMerge: v.merge, findTests: true, maxTokens: Number(v['max-tokens']) || 0, record: recordOf(ids), skills: { chosen: (v.skill ?? []).map((x) => x.toLowerCase()) }, planOnly: v['plan-only'], yes: v.yes,
-    idleMs: minutes * 60000, models: Object.fromEntries(ids.map((a) => [a, v[`${a}-model`]])),
+    test: v.test, setup: v.setup, review: v.review, fix: v.fix, compare: v.compare, supervise: v.supervise, question: v.question, mayAsk: Boolean(process.stdin.isTTY), pictures: true, modelChoices, autoMerge: v.merge, findTests: true, maxTokens: Number(v['max-tokens']) || 0, record: recordOf(ids), skills: { chosen: (v.skill ?? []).map((x) => x.toLowerCase()) }, planOnly: v['plan-only'], yes: v.yes,
+    idleMs: minutes * 60000, models: Object.fromEntries(ids.map((a) => [a, modelChoices[a] || v[`${a}-model`] === 'auto' ? undefined : v[`${a}-model`]])),
     efforts: Object.fromEntries(ids.map((a) => [a, v[`${a}-effort`]])), accounts,
   };
   const task = positionals.join(' ');

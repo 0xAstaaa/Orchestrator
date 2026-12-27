@@ -6,7 +6,9 @@
 
 Give it one coding task. One AI rewrites and splits it, your coding agents work on their parts at the same time while you watch, and you decide whether the result goes into your project.
 
-It works with Claude Code, Codex, DeepSeek, Kimi, OpenCode, Gemini, Qwen Code, and any other agent that runs from the command line. It uses the programs and sign-ins you already have. ![Three agents working on one task](docs/working.gif)
+It works with Claude Code, Codex, DeepSeek, Kimi, OpenCode, Gemini, Qwen Code, and any other agent that runs from the command line. It uses the programs and sign-ins you already have.
+
+![A supervised team working on one task](docs/working.gif)
 
 You need only [Node.js](https://nodejs.org) 22 or newer and [Git](https://git-scm.com), and at least one coding agent.
 
@@ -136,7 +138,7 @@ The image has OpenCode, Kimi, Gemini and Qwen Code. For another program, make yo
 
 ### Models
 
-Each agent is asked for its own list, so new models appear by themselves once its program is up to date. Choose the model and thinking effort for each agent when you start a task. **Another model** takes a name that is not on the list.
+Each agent is asked for its own list, so new models appear by themselves once its program is up to date. Choose the model and thinking effort for each agent when you start a task. With **Automatic for each part**, the planner picks a fast model for simple parts and a strong one for hard parts, from the agent's own list. You see its choice in the plan. **Another model** takes a name that is not on the list.
 
 ### Accounts and usage
 
@@ -153,10 +155,13 @@ The **Agents** page counts, for each agent, how many parts it did, how many fail
 ![The plan, which you can change before anything starts](docs/plan.png)
 
 1. You describe the task and choose a folder. Paste, drop or attach pictures and other files that belong to it. Any folder works, even an empty one. You can leave agents out of a task.
-2. The planner reads the project and proposes 1 to 4 parts. You can change any part, give it to another agent, remove parts, or ask for a different plan. The plan also shows the setup, build and test commands it found, which you can change or empty. Nothing is touched until you accept it.
-3. Each part starts as soon as the parts it needs are done. If the plan has a build check, it runs first, and an agent gets one try to repair what it finds. Each agent works in its own copy of the project, on its own branch named after the agent and its part, such as `kimi-dark-mode`. After each step it makes a described git commit. You see its messages, files, commands and commits live, and can send it a message. It reads the message at its next commit, or right after it finishes.
+2. The planner reads the project. When the task is unclear, it asks you up to three short questions first, or decides itself if you prefer. Then it proposes 1 to 4 parts. You can change any part, give it to another agent, remove parts, or ask for a different plan. The plan also shows the setup, build and test commands it found, which you can change or empty. For web pages it also names the command that starts the project and the page to look at. Nothing is touched until you accept it.
+3. Each part starts as soon as the parts it needs are done. If the plan has a build check, it runs first, and an agent gets one try to repair what it finds. Each agent works in its own copy of the project, on its own branch named after the agent and its part, such as `kimi-dark-mode`. After each step it makes a described git commit. You see its messages, files, commands and commits live, and can send it a message. It reads the message at its next commit, or right after it finishes. You can also change who does a part, before it starts or in the middle of it: the arrows next to its title give it to another agent, which goes on from the work so far.
 4. The parts are combined. When two of them changed the same lines, an agent makes one version of both. If a part stops early, it is started again once from its last commit. If that fails too, you choose: continue it, let another agent finish it, or go on without it. Then the result is tested, and cross-checked by another agent if you asked for that. Problems they find are sent back to be fixed, up to two rounds.
-5. You choose **Merge** or **Keep separate**. The agents' branches stay, so you can look back at each commit. **Delete task** removes them.
+5. You read the result. Not right yet? Click a line, say what should change, and an agent does just that before you are asked again. For web pages you also see pictures of the page on a computer and on a phone.
+6. You choose **Merge** or **Keep separate**. The agents' branches stay, so you can look back at each commit. **Delete task** removes them.
+
+![The result: pictures of the page, the tests and every changed line](docs/result.png)
 
 ### Big tasks in stages
 
@@ -170,7 +175,7 @@ Set **Ask me at this many million tokens** in **Options**, and the task pauses t
 
 ### Supervised team
 
-Choose **Supervised team** next to **Options**, and the AI that makes the plan also leads the work to the end:
+Choose **Supervised team** above the task, and the AI that makes the plan also leads the work to the end:
 
 1. It gives out the first parts. You see and accept that plan as usual.
 2. When an agent finishes a part, the supervisor runs your build check and tests on it, reads the changes, and accepts them or sends them back with what to change. Nothing is combined before it is accepted.
@@ -183,9 +188,31 @@ It also works for finding things out, such as a code review or a security test o
 
 The supervisor only reads. It runs no commands except the ones you accepted in the plan, so work that needs trying out goes to an agent. Each check costs tokens, so this mode uses more than splitting the work. A token limit helps. Cross-checks and automatic fixes are off in this mode, because the supervisor does that work.
 
+### Pictures of web pages
+
+When the plan names a page, Orchestrator starts the finished project with the command you accepted, opens the page in your Chrome or Edge without showing it, takes two pictures, and ends everything it started. An agent looks at them for broken design, and problems are repaired like failed tests. If another program already uses the page's port, no pictures are taken, because they could show the wrong page. The same goes for projects that start in Docker, because their containers would keep running. Turn this off with **Take pictures of web pages** in **Options**.
+
+### Project notes
+
+Each project has a short list of notes that every agent reads: what a supervisor had to send back and is worth knowing later, comments you ticked with **Remember this**, and notes you write yourself. See, change and delete them under **Project notes**. They are kept in `~/.orchestrator/memory.json`, not in your project.
+
+### Ask a question
+
+Choose **Ask a question** above the task. One agent reads the project and answers, without changing anything or setting up git. It can run while a task works in the same project. From the answer you can ask more, or turn it into a task.
+
+### Side chat
+
+**Side chat** on a task's page answers questions about that task while it runs or afterwards: how far it is, why something was done, what a file does. You can also type `/btw` and your question in any message box there. The agents do not see it, and their work goes on as if you had not asked. The one who answers can only read, and you choose who it is. Its tokens count towards your plan, but not towards the task's token limit.
+
+### Scheduled tasks
+
+The clock next to the start button makes a task start by itself every hour, day, weekday or week. This works only while Orchestrator is open. A time that passed while it was closed is made up for once.
+
+Nobody is there to answer, so scheduled tasks are careful. A project with unsaved changes is skipped, a part that cannot be finished is left out, and the task stops at its token limit, which you must set. The work waits for you to merge it, unless you typed a test command and turned on **Merge without asking when everything passes**. Commands the planner finds are not used, because nobody saw them. Extra permissions you give a scheduled task count every time it runs, and are shown in the list.
+
 ### Compare agents
 
-Choose **Compare agents** next to **Options** to give every agent the whole task. You see their results side by side, with tests, time and tokens, and pick the one to use. The others stay on their own branches.
+Choose **Compare agents** above the task to give every agent the whole task. You see their results side by side, with tests, time and tokens, and pick the one to use. The others stay on their own branches.
 
 ![Two versions of the same task, side by side](docs/compare.png)
 
@@ -197,13 +224,14 @@ While a project is busy, **Add to queue** makes the next task wait. It starts wh
 
 You can:
 
-- **Plan follow-up:** type what should change or come next. The planner knows what was done before.
+- **Plan follow-up:** type what should change or come next. Choose next to it which agent plans. The planner knows what was done before.
 - **Continue** a task that was stopped, failed or cut off. It goes on from its last commit.
 - **Finish the rest** of a merged task when some parts did not finish. Follow-ups also start with that unfinished work.
 - **Merge now:** merge work you kept separate earlier.
 - **Undo merge:** take a merged task out of your project again, as one new commit. Your later work stays. If it changed the same lines, nothing is touched and you are told.
 - **Try it:** run the result in its own window, before or after merging.
-- **Send to GitHub:** send a merged project, or open a pull request for work you kept separate. New repositories are private unless you tick the box. This needs the [GitHub CLI](https://cli.github.com), and nothing is sent until you confirm.
+- **Send to GitHub:** send a merged project, or open a pull request for work you kept separate. When your project has no repository yet, you choose whether the new one is private or public. This needs the [GitHub CLI](https://cli.github.com), and nothing is sent until you confirm.
+- **Start from a GitHub issue:** the button next to the paper clip lists the open issues of your project's repository. You always see the plan of such a task, because anybody can write an issue. Keep the result separate, then **Send to GitHub** opens a pull request that closes the issue.
 - Click the bell to get a notification when a task needs you.
 
 ## Commits are yours
@@ -261,6 +289,9 @@ node bin/orchestrate.mjs "your task" --agents claude,kimi --review --fix --test 
 | `src/commit-tool.mjs`, `src/git-hook.mjs` | How agents commit and get your messages |
 | `src/sandbox.mjs`, `docker/` | Agents in containers |
 | `src/queue.mjs`, `src/stats.mjs` | Waiting tasks and attached files, and what each agent achieved |
+| `src/side.mjs` | The side chat |
+| `src/pictures.mjs` | Pictures of the finished page |
+| `src/memory.mjs`, `src/schedule.mjs` | Project notes and scheduled tasks |
 | `src/skills.mjs`, `src/github.mjs`, `src/git.mjs` | Skills, GitHub, git |
 | `src/server.mjs`, `web/` | The local server and the page |
 

@@ -6,7 +6,9 @@ import net from 'node:net';
 import http from 'node:http';
 import path from 'node:path';
 import { openWindow } from '../src/accounts.mjs';
+import { listenAnywhere } from '../src/proc.mjs';
 import { createApp, listen } from '../src/server.mjs';
+import { progressText } from '../src/side.mjs';
 import { makeReader, plainCommand } from '../src/agents.mjs';
 import { bins, setup, sub, plan, two } from './helpers.mjs';
 
@@ -86,6 +88,8 @@ describe('server', { concurrency: 3 }, () => {
     assert.match((await a.post(`/api/runs/${id}/github`, { action: 'push', name: 'x y' })).error, /repository name/);
     assert.match((await a.post(`/api/runs/${id}/github`, { action: 'push', name: 'x' })).error, /told to fail/);
     assert.match(fs.readFileSync(process.env.FAKE_GH_LOG, 'utf8'), /"repo","create","x","--private"/);
+    await a.post(`/api/runs/${id}/github`, { action: 'push', name: 'y', isPublic: true });
+    assert.match(fs.readFileSync(process.env.FAKE_GH_LOG, 'utf8'), /"repo","create","y","--public"/);
   });
   it('lists, writes and removes skills', async (t) => {
     const a = await app(t);
@@ -182,6 +186,159 @@ describe('server', { concurrency: 3 }, () => {
     assert.notEqual((await a.get('/api/accounts')).last?.supervise, true); // every new task chooses again
     await a.post(`/api/runs/${b.id}/stop`);
     await a.watch(b.id, () => false);
+    while ((await a.get('/api/accounts')).accounts.some((x) => x.checking)) await new Promise((r) => setTimeout(r, 100)); // it works in the folder that goes now
+  });
+  it('asks, takes comments, and keeps notes and pictures', async (t) => {
+    const a = await app(t);
+    const { id } = await a.start({ ...two, questions: [{ question: 'Which?', options: ['A', 'B'] }] });
+    const answer = async (kind, body, after = 0) => { const q = (await a.watch(id, (e) => isAsk(kind)(e) && e.n > after)).at(-1); await a.post(`/api/runs/${id}/answer`, { ask: q.n, ...body }); return q.n; };
+    await answer('questions', { answers: ['B'] });
+    await answer('plan', { yes: true });
+    const n = await answer('merge', { comments: [{ file: 'a.txt', line: 1, text: 'WRITE a.txt nicer', remember: true }] });
+    await answer('merge', { yes: true }, n);
+    await a.watch(id, () => false);
+    assert.equal(a.x.read('a.txt'), 'nicer');
+    const { projects: [p] } = await a.get('/api/memory');
+    assert.deepEqual([p.root, p.lessons.map((l) => l.text)], [a.x.repo, ['WRITE a.txt nicer']]);
+    await a.post(`/api/memory/${p.lessons[0].id}`, { text: 'Be nice' });
+    assert.equal((await a.post('/api/memory', { folder: a.x.repo, text: 'be NICE' })).code, 400);
+    await a.post('/api/memory', { folder: a.x.repo, text: 'Use tabs' });
+    await a.post(`/api/memory/${p.lessons[0].id}/remove`);
+    assert.deepEqual((await a.get('/api/memory')).projects[0].lessons.map((l) => [l.text, l.by]), [['Use tabs', 'you']]);
+    const dir = path.join(a.x.home, 'runs', id, 'pictures');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'aaaaaaaa-phone.png'), 'png');
+    const res = await fetch(`${a.url}/api/runs/${id}/pictures/aaaaaaaa-phone.png`);
+    assert.deepEqual([res.status, res.headers.get('content-type'), await res.text()], [200, 'image/png', 'png']);
+    for (const f of ['..%2Frun.json', 'run.json', 'aaaaaaaa-tablet.png']) assert.equal((await fetch(`${a.url}/api/runs/${id}/pictures/${f}`)).status, 404);
+  });
+  it('answers a question beside a working task, and starts nothing by it', async (t) => {
+    const a = await app(t);
+    const { id } = await a.start(plan(sub('a', 'claude', ['a.txt'], 'SAY ready\nWAIT ../go')));
+    const q = (await a.watch(id, isAsk('plan'))).at(-1);
+    await a.post(`/api/runs/${id}/answer`, { ask: q.n, yes: true });
+    await a.watch(id, (e) => e.text === 'ready');
+    assert.ok((await a.start(two, { queue: true })).queued);
+    const b = await a.post('/api/runs', { folder: a.x.repo, task: 'What is this?', question: true, queue: true });
+    const seen = await a.watch(b.id, () => false);
+    assert.match(seen.find((e) => e.type === 'said').text, /^Files: /);
+    const s = await a.get('/api/state');
+    assert.deepEqual([s.queue.map((x) => x.problem), s.runs.find((r) => r.id === b.id).status, s.runs.find((r) => r.id === id).live], [[undefined], 'reported', true]);
+    const again = await a.post('/api/runs', { parent: b.id, task: 'And this?', question: true });
+    assert.match((await a.watch(again.id, () => false)).find((e) => e.type === 'said').text, /what came before/);
+    const plain = fs.mkdtempSync(path.join(a.x.home, 'plain-')), c = await a.post('/api/runs', { folder: plain, task: 'Empty?', question: true });
+    await a.watch(c.id, () => false);
+    assert.equal((await a.post(`/api/runs/${c.id}/delete`)).code, 200);
+    assert.deepEqual(fs.readdirSync(plain), []);
+    await a.post(`/api/queue/${s.queue[0].id}/remove`);
+    await a.post(`/api/runs/${id}/stop`);
+    await a.watch(id, () => false);
+  });
+  it('lists issues, always shows their plan, and closes them with the pull request', async (t) => {
+    const a = await app(t);
+    process.env.FAKE_GH_LOG = path.join(a.x.home, '..', 'gh.log');
+    assert.match((await a.get(`/api/issues?folder=${encodeURIComponent(a.x.repo)}`)).error, /not connected/);
+    const { id } = await a.start(two, { issue: { number: 12 }, auto: true, autoMerge: true });
+    const answer = async (kind, yes) => { const q = (await a.watch(id, isAsk(kind))).at(-1); await a.post(`/api/runs/${id}/answer`, { ask: q.n, yes }); };
+    await answer('plan', true);
+    await answer('merge', false);
+    await a.watch(id, () => false);
+    const far = path.join(a.x.home, '..', 'far.git');
+    a.x.g('init', '-q', '--bare', far);
+    a.x.g('remote', 'add', 'origin', 'https://github.com/me/x.git');
+    const { issues } = await a.get(`/api/issues?folder=${encodeURIComponent(a.x.repo)}`);
+    assert.deepEqual([issues[0].number, issues[0].author, issues[0].labels], [12, 'someone', ['bug']]);
+    a.x.g('config', `url.${far.replaceAll('\\', '/')}.insteadOf`, 'https://github.com/me/x.git');
+    assert.equal((await a.post(`/api/runs/${id}/github`, { action: 'pr' })).code, 200);
+    assert.match(fs.readFileSync(process.env.FAKE_GH_LOG, 'utf8'), /Closes #12/);
+    // The issue's words are part of a follow-up too, so its plan is shown as well.
+    const next = await a.post('/api/runs', { parent: id, task: JSON.stringify([two]) });
+    assert.equal((await a.watch(next.id, (e) => e.type === 'ask')).at(-1).kind, 'plan');
+    await a.post(`/api/runs/${next.id}/stop`);
+    await a.watch(next.id, () => false);
+  });
+  it('runs scheduled tasks alone and carefully', async (t) => {
+    const a = await app(t);
+    const make = (p, o) => a.post('/api/schedule', { folder: a.x.repo, task: JSON.stringify([p]), every: 'day', at: '03:00', maxTokens: 1000000, ...o });
+    assert.match((await make(two, { maxTokens: 0 })).error, /token limit/);
+    assert.match((await make(two, { at: '25:00' })).error, /02:30/);
+    assert.match((await make(two, { issue: { number: 1 } })).error, /cannot be scheduled/);
+    const { id } = await make({ ...two, questions: [{ question: 'Which?', options: [] }] });
+    assert.match((await a.post(`/api/schedule/${id}/start`)).error, /no git yet/);
+    a.x.g('init', '-q', '-b', 'main'); a.x.g('config', 'user.name', 'Test'); a.x.g('config', 'user.email', 'test@example.com');
+    a.x.write('base.txt', 'x'); a.x.g('add', '-A'); a.x.g('commit', '-qm', 'base');
+    a.x.write('base.txt', 'unsaved');
+    assert.match((await a.post(`/api/schedule/${id}/start`)).error, /unsaved changes/);
+    assert.equal(a.x.read('base.txt'), 'unsaved');
+    a.x.g('checkout', '--', 'base.txt');
+    const { id: run } = await a.post(`/api/schedule/${id}/start`);
+    assert.equal((await a.post(`/api/schedule/${id}/start`)).code, 400); // the one before still works
+    const seen = await a.watch(run, () => false);
+    assert.deepEqual(seen.filter((e) => e.type === 'answer').map((e) => e.yes), [false]); // only the merge was asked, and nobody said yes
+    assert.equal((await a.get('/api/state')).runs.find((r) => r.id === run).status, 'kept');
+    assert.ok(!a.x.has('a.txt'));
+    // One that merges by itself goes on with its next stage, and nobody has to be there for that either.
+    const last = plan(sub('z', 'codex', ['z.txt'], 'WRITE z.txt Z'));
+    const { id: big } = await make({ ...two, next_stages: [{ title: 'More', goal: JSON.stringify([last]) }] }, { autoMerge: true, test: 'node -e "process.exit(0)"' });
+    const { id: one } = await a.post(`/api/schedule/${big}/start`);
+    await a.watch(one, () => false);
+    const second = (await a.get('/api/state')).runs.find((r) => r.parent === one);
+    const all = await a.watch(second.id, () => false);
+    assert.ok(!all.some((e) => e.type === 'ask' && e.kind !== 'merge'));
+    assert.ok(a.x.has('z.txt'));
+    await a.post(`/api/schedule/${big}/remove`);
+    const { tasks: [s] } = await a.get('/api/schedule');
+    assert.equal(s.last.run, run);
+    assert.ok(s.next > Date.now() && s.next < Date.now() + 25 * 3600000);
+    await a.post(`/api/schedule/${id}/pause`, { paused: true });
+    assert.equal((await a.get('/api/schedule')).tasks[0].paused, true);
+    await a.post(`/api/schedule/${id}/remove`);
+    assert.deepEqual((await a.get('/api/schedule')).tasks, []);
+  });
+  it('changes the agent in the middle of a task and between two', async (t) => {
+    const a = await app(t);
+    const { id } = await a.start(plan(sub('a', 'claude', ['a.txt'], 'ONCE ../half\nSAY ready\nSLEEP 60000')));
+    const answer = async (kind, yes) => { const q = (await a.watch(id, isAsk(kind))).at(-1); await a.post(`/api/runs/${id}/answer`, { ask: q.n, yes }); };
+    assert.match((await a.post(`/api/runs/${id}/handover`, { lane: 'a', to: 'codex' })).error, /not being worked on/);
+    await answer('plan', true);
+    await a.watch(id, (e) => e.text === 'ready');
+    assert.match((await a.post(`/api/runs/${id}/handover`, { lane: 'a', to: 'kimi' })).error, /does not take part/);
+    assert.equal((await a.post(`/api/runs/${id}/handover`, { lane: 'a', to: 'codex' })).code, 200);
+    const seen = await a.watch(id, () => false);
+    assert.deepEqual(seen.filter((e) => e.type === 'handover').map((e) => e.agent), ['codex']);
+    assert.equal(seen.findLast((e) => e.type === 'usage' && e.lane === 'a').agent, 'codex');
+    const q = await a.post('/api/runs', { folder: a.x.repo, task: 'One?', question: true });
+    await a.watch(q.id, () => false);
+    const next = await a.post('/api/runs', { parent: q.id, task: 'Two?', question: true, agent: 'codex' });
+    assert.deepEqual((await a.watch(next.id, () => false)).filter((e) => e.type === 'said').map((e) => e.by), ['codex']);
+  });
+  it('answers from the side, without a trace in the task', async (t) => {
+    const a = await app(t);
+    const { id } = await a.start(plan(sub('a', 'claude', ['a.txt'], 'SAY ready\nWAIT ../go\nWRITE a.txt A')));
+    const answer = async (kind) => { const q = (await a.watch(id, isAsk(kind))).at(-1); await a.post(`/api/runs/${id}/answer`, { ask: q.n, yes: true }); };
+    await answer('plan');
+    await a.watch(id, (e) => e.text === 'ready');
+    const file = path.join(a.x.home, 'runs', id, 'events.jsonl'), before = fs.readFileSync(file, 'utf8');
+    const settled = async () => { for (;;) { const s = await a.get(`/api/runs/${id}/side`); if (!s.busy) return s.talk; await new Promise((r) => setTimeout(r, 50)); } };
+    assert.equal((await a.post(`/api/runs/${id}/side`, { text: ' ' })).code, 400);
+    assert.equal((await a.post(`/api/runs/${id}/side`, { text: 'How far?' })).busy, true);
+    assert.deepEqual((await settled()).map((s) => [s.answer, s.by]), [['How far? | working | , by claude: working | before: 0 | in repo', 'claude']]);
+    await a.post(`/api/runs/${id}/side`, { text: 'Why?', agent: 'codex' });
+    const two = await settled();
+    assert.match(two[1].answer, /^Why\? .*before: 1/);
+    assert.equal(two[1].by, 'codex');
+    await a.post(`/api/runs/${id}/side`, { text: 'SLOW' });
+    assert.match((await a.post(`/api/runs/${id}/side`, { text: 'And?' })).error, /Wait for the answer/);
+    await a.post(`/api/runs/${id}/side`, { stop: true });
+    assert.equal((await settled())[2].error, 'Stopped.');
+    assert.equal(fs.readFileSync(file, 'utf8'), before); // the task has not noticed anything
+    fs.writeFileSync(path.join(a.x.home, 'runs', id, 'go'), '');
+    await a.post(`/api/runs/${id}/side`, { text: 'SLOW' }); // still thinking while the task ends, merges and clears its copies
+    await answer('merge');
+    const seen = await a.watch(id, () => false);
+    assert.deepEqual([seen.at(-1).status, seen.filter((e) => e.type === 'note' && /still in use/.test(e.text)).length], ['merged', 0]);
+    assert.equal((await a.post(`/api/runs/${id}/delete`)).code, 200);
+    assert.ok(!fs.existsSync(path.join(a.x.home, 'runs', id)));
   });
   it('stops a working agent', async (t) => {
     const a = await app(t);
@@ -307,6 +464,25 @@ describe('reading agent output', () => {
   });
 });
 
+it('tells the side chat what happened, and when', () => {
+  const t = Date.UTC(2026, 0, 1), at = (min, e) => ({ t: t + min * 60000, ...e });
+  const text = progressText([at(0, { type: 'run' }), at(1, { type: 'plan', plan: two }), at(2, { type: 'lane', id: 'a', state: 'working' }), at(3, { type: 'act', lane: 'a', kind: 'edit', text: 'a.txt' }), at(12, { type: 'lane', id: 'a', state: 'done', summary: 'Made it.' }), at(12.5, { type: 'ask', kind: 'merge' })], t + 15 * 60000);
+  assert.match(text, /It is now 15 min after that/);
+  assert.match(text, /waits for the user to answer a question \(merge\)/);
+  assert.match(text, /"do a", by claude: done, from 2 min to 12 min\. [^]*It says: Made it\.[^]*3 min, edit: a\.txt/);
+  assert.match(text, /"do b", by codex: not started\. /);
+});
+it('chooses a port that browsers accept, and tries another when it is taken', async (t) => {
+  const one = http.createServer(), two = http.createServer(), three = http.createServer();
+  t.after(() => { for (const s of [one, two, three]) s.close(); });
+  const taken = await listenAnywhere(one), given = [taken, taken];
+  let tries = 0; // in case something else has the next one
+  assert.ok(taken >= 20000 && taken < 60000);
+  const port = await listenAnywhere(two, () => given.pop() ?? (taken > 40000 ? taken - 10000 : taken + 10000) + tries++);
+  assert.ok(port !== taken && two.address().port === port);
+  await assert.rejects(listenAnywhere(three, () => taken), /EADDRINUSE/);
+  assert.equal(three.listenerCount('error') + three.listenerCount('listening') <= 1, true); // nothing piles up
+});
 it('finds another port when a whole block is taken', async (t) => {
   const taken = [], home = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-port-')), first = 41000 + Math.floor(Math.random() * 3000);
   const a = createApp({ home, agents: async () => ({}) });

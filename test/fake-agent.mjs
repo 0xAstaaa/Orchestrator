@@ -1,7 +1,7 @@
 // Stands in for claude and codex, using the real commit tool. Workers obey commands in their prompt:
 // WRITE <file> <text> | COMMIT <subject> | <description> | SLEEP <ms> | FAIL | NEEDS <file> | SAY <text>
 import fs from 'node:fs';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 const args = process.argv.slice(2);
 const kind = args.shift();
 if (args[0] === 'auth' || args[0] === 'login' || args[0] === 'logout') {
@@ -50,7 +50,7 @@ function commit(subject, description) {
 if (process.env.FAKE_READS && /^(You plan work|Review another)/.test(prompt)) fs.appendFileSync(process.env.FAKE_READS, `${args.join(' ')}\n`);
 if (prompt.includes('supervisor')) fs.appendFileSync('../prompts.log', `${prompt}\n=====\n`); // the copies are inside the folder of the run
 if (prompt.startsWith('You are the supervisor')) {
-  const plans = JSON.parse(prompt.split('The task, as the user gave it:\n')[1].split('\n\nThe goal you wrote')[0]);
+  const plans = JSON.parse(prompt.split('The task, as the user gave it:\n')[1].split('\n\nThe goal you wrote')[0].split('\n\nThe user was asked, and answered:')[0]);
   const once = (name) => { try { fs.writeFileSync(`../${name}`, '', { flag: 'wx' }); return true; } catch { return false; } };
   if (prompt.includes('has finished a part')) {
     // WANT <file>: not good before the file is there. REFUSE: never good. THINK <ms>: takes that long, once. MUTE: breaks, twice.
@@ -64,13 +64,23 @@ if (prompt.startsWith('You are the supervisor')) {
     reply('', { verdict: issues.length ? 'needs_changes' : 'good', issues });
   } else {
     const next = plans[0].rounds?.[Number(prompt.match(/This was round (\d+)/)[1]) - 1] ?? (plans[0].endless ? plans[0].endless : null);
-    reply('', next ? { finished: false, report: 'More is needed.', subtasks: next } : { finished: true, report: 'All done and checked.', subtasks: [] });
+    reply('', next ? { finished: false, report: 'More is needed.', subtasks: next } : { finished: true, report: 'All done and checked.', subtasks: [], lessons: plans[0].lessons ?? [] });
   }
 } else if (prompt.startsWith('You plan work')) {
-  const asked = prompt.slice(prompt.indexOf('The task:\n') + 10);
+  const asked = prompt.slice(prompt.indexOf('The task:\n') + 10).split('\n\nThe user was asked, and answered:')[0];
   const plans = JSON.parse(/^Stage \d+: /.test(asked) ? asked.split('\n\n')[1] : asked); // a stage has its plan as its goal
   if (process.env.FAKE_PROMPTS) fs.appendFileSync(process.env.FAKE_PROMPTS, `${prompt}\n=====\n`);
-  reply('', /previous plan was rejected|wants this changed/.test(prompt) ? plans.at(-1) : plans[0]);
+  const answered = prompt.includes('The user was asked, and answered:');
+  reply('', /previous plan was rejected|wants this changed/.test(prompt) ? plans.at(-1) : plans[0].questions?.length && (answered || /"questions" is always an empty list/.test(prompt)) ? { ...plans[0], questions: [], rewritten_task: prompt.split('and answered:\n')[1] ?? 'guessed' } : plans[0]);
+} else if (prompt.startsWith('Somebody is watching')) {
+  const asked = prompt.split('\nThe question:\n').at(-1);
+  if (asked.includes('SLOW')) await new Promise((r) => setTimeout(r, 60000));
+  reply('', { answer: `${asked} | ${prompt.match(/State now: (.*)/)[1]} | ${(prompt.match(/, by \w+: \w+/g) ?? []).join('')} | before: ${(prompt.match(/^Question: /gm) ?? []).length} | in ${process.cwd().split(/[\\/]/).at(-1)}` });
+} else if (prompt.startsWith('Answer a question')) {
+  reply('', { answer: `Files: ${fs.readdirSync('.').join(', ')}.${prompt.includes('What was asked and done before') ? ' I know what came before.' : ''}` });
+} else if (prompt.startsWith('These are pictures')) {
+  const issues = fs.readFileSync('index.html', 'utf8').includes('good') ? [] : ['WRITE index.html <title>x</title>good'];
+  reply('', { verdict: issues.length ? 'needs_changes' : 'good', issues });
 } else if (prompt.startsWith('Review another')) {
   // A repair passes the second look.
   reply('', prompt.includes('Fix their causes') ? { verdict: 'good', issues: [] } : { verdict: 'needs_changes', issues: [`checked by ${kind}`] });
@@ -79,7 +89,8 @@ if (prompt.startsWith('You are the supervisor')) {
   reply('finished');
 }
 async function obey(text) {
-  for (const [, cmd, rest] of text.matchAll(/^(?:- )?(WRITE|COMMIT|SLEEP|FAIL|NEEDS|SAY|LIMIT|ARGS|WAIT|ONCE|CRASH|SPEND) ?(.*)$/gm)) {
+  for (const [, cmd, rest] of text.matchAll(/^(?:- | {3})?(WRITE|COMMIT|SLEEP|FAIL|NEEDS|SAY|LIMIT|ARGS|WAIT|ONCE|CRASH|SPEND|RENAME) ?(.*)$/gm)) {
+    if (cmd === 'RENAME') for (const [k, v] of [['user.name', rest], ['user.email', 'agent@example.com'], ['core.editor', 'evil']]) execFileSync('git', ['config', '--local', k, v]);
     if (cmd === 'SPEND') out({ type: 'assistant', message: { id: 'm1', content: [], usage: { input_tokens: Number(rest), output_tokens: 0 } } });
     if (cmd === 'CRASH') { // the first so many times, counted in a file
       const [f, times] = rest.split(' '), n = fs.existsSync(f) ? Number(fs.readFileSync(f, 'utf8')) : 0;
