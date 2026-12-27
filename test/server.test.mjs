@@ -1,6 +1,8 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
+import net from 'node:net';
 import http from 'node:http';
 import path from 'node:path';
 import { openWindow } from '../src/accounts.mjs';
@@ -16,7 +18,7 @@ async function app(t) {
   const x = setup(t, { git: false });
   const agents = async () => ({ claude: { ok: true, command: bins.claude }, codex: { ok: true, command: bins.codex }, kimi: { ok: false, problem: 'not installed' } });
   a = createApp({ home: x.home, agents, openSignIn: (...args) => signIns.push(args), openCommand: (...args) => opened.push(args), gh: [process.execPath, path.join(import.meta.dirname, 'fake-gh.mjs')], userHome: x.home });
-  const { url } = await listen(a, 45000 + Math.floor(Math.random() * 9000));
+  const { url } = await listen(a, 0);
   const get = async (p) => (await fetch(url + p)).json();
   const post = async (p, body = {}, headers = {}) => { const r = await fetch(url + p, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: url, ...headers }, body: JSON.stringify(body) }); return { code: r.status, ...(await r.json()) }; };
   // Reads the event stream until `until` matches, then disconnects.
@@ -286,4 +288,16 @@ describe('reading agent output', () => {
     const r = read('codex', { type: 'item.completed', item: { id: 'i', type: 'command_execution', command: 'npm test', aggregated_output: 'ok\n', exit_code: 0 } });
     assert.deepEqual(r.acts, [{ kind: 'command', id: 'i', text: 'npm test', state: 'done', exit: 0, detail: 'ok' }]);
   });
+});
+
+it('finds another port when a whole block is taken', async (t) => {
+  const taken = [], home = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-port-')), first = 41000 + Math.floor(Math.random() * 3000);
+  const a = createApp({ home, agents: async () => ({}) });
+  t.after(() => { a.close(); a.server.close(); for (const s of taken) s.close(); fs.rmSync(home, { recursive: true, force: true }); });
+  // A port that cannot be taken here is taken by something else, which is just as good.
+  for (let p = first; p < first + 20; p++) await new Promise((r) => { const s = net.createServer((c) => c.destroy()); s.once('error', r); s.listen(p, '127.0.0.1', () => { taken.push(s); r(); }); });
+  const { url, already } = await listen(a, first);
+  const port = Number(new URL(url).port);
+  assert.ok(!already && (port < first || port >= first + 20), url);
+  assert.equal((await fetch(url)).status, 200);
 });

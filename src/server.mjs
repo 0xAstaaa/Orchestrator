@@ -464,14 +464,14 @@ async function readBody(req, max = 200000) {
   try { return JSON.parse(Buffer.concat(parts).toString('utf8') || '{}') ?? {}; } catch { throw new UserError('That request could not be read.'); }
 }
 
-/** Start listening on `port`, or the next free one. If the app already runs there, returns its address. */
+/** Start listening on `port`, or the next free one, or any: Windows can keep whole blocks of ports for itself. If the app already runs there, returns its address. */
 export async function listen(app, port) {
-  for (let p = port; p < port + 20; p++) {
+  for (const p of port ? [...Array.from({ length: 20 }, (_, i) => port + i).filter((n) => n < 65536), 0] : [0]) {
     const error = await new Promise((resolve) => {
       app.server.once('error', resolve);
       app.server.listen(p, '127.0.0.1', () => { app.server.off('error', resolve); resolve(null); });
     });
-    const url = `http://127.0.0.1:${p}`;
+    const url = `http://127.0.0.1:${error ? p : app.server.address().port}`;
     if (!error) return { url, already: false };
     if (error.code !== 'EADDRINUSE' && error.code !== 'EACCES') throw error;
     const other = await fetch(url, { signal: AbortSignal.timeout(2000) }).catch(() => null);
