@@ -166,6 +166,23 @@ describe('server', { concurrency: 3 }, () => {
     const old = (await a.get('/api/state')).runs.find((r) => r.id === id);
     assert.deepEqual([old.status, old.next], ['undone', null]);
   });
+  it('runs a supervised task that ends with a report, and follows it up', async (t) => {
+    const a = await app(t);
+    const { id } = await a.start(plan(sub('look', 'codex', ['.'], 'SAY found it\nREFUSE')), { supervise: true });
+    const answer = async (kind, body) => { const q = (await a.watch(id, isAsk(kind))).at(-1); return a.post(`/api/runs/${id}/answer`, { ask: q.n, ...body }); };
+    await answer('plan', { yes: true });
+    await answer('rejected', { choice: 'use' });
+    assert.deepEqual((await a.watch(id, () => false)).find((e) => e.type === 'changes').warnings, ['You used work the supervisor had not accepted.']);
+    const { runs: [r] } = await a.get('/api/state');
+    assert.deepEqual([r.status, r.live, r.next], ['reported', false, null]);
+    assert.equal((await a.post(`/api/runs/${id}/undo`)).code, 400);
+    const b = await a.post('/api/runs', { parent: id, task: JSON.stringify([plan(sub('fix', 'codex', ['f.txt'], 'WRITE f.txt F'))]) });
+    const [run] = await a.watch(b.id, (e) => e.type === 'run');
+    assert.deepEqual([run.parent.id, run.supervise], [id, true]);
+    assert.notEqual((await a.get('/api/accounts')).last?.supervise, true); // every new task chooses again
+    await a.post(`/api/runs/${b.id}/stop`);
+    await a.watch(b.id, () => false);
+  });
   it('stops a working agent', async (t) => {
     const a = await app(t);
     const { id } = await a.start(plan(sub('a', 'claude', ['a.txt'], 'SAY ready\nSLEEP 60000')));

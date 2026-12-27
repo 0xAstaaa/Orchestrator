@@ -36,6 +36,7 @@ Terminal options
   --review               have each agent check the other's work
   --fix                  repair what the tests and the cross-check find, up to two rounds
   --max-tokens <number>  ask before the task uses more, e.g. 2000000
+  --supervise            the planner checks and tests every part, and hands out more work until the task is done
   --compare              every agent does the whole task, and you pick the best result
   --file <path>          attach a picture or another file; repeat it for more
   --merge                merge without asking when the tests pass and nothing is open
@@ -64,13 +65,15 @@ process.on('SIGTERM', stop);
 process.on('SIGHUP', stop);
 
 const indent = (s) => String(s).trim().split('\n').map((l) => `    ${l}`).join('\n');
-const QUESTIONS = { git: 'Do this and continue?', plan: 'Start the agents with this plan?', merge: 'Merge this into your project?', budget: 'Go on, with the same amount again?' };
+const QUESTIONS = { git: 'Do this and continue?', plan: 'Start the agents with this plan?', merge: 'Merge this into your project?', budget: 'Go on, with the same amount again?', rounds: 'Let the team go on?' };
 
 async function ask(kind, _id, extra) {
   if (kind === 'limit') return askLimit(extra);
   if (kind === 'budget') console.log(`\nThis task has used ${extra.used.toLocaleString()} tokens. The limit was ${extra.allowed.toLocaleString()}.`);
   if (kind === 'pick') return askPick(extra);
   if (kind === 'unfinished') return askUnfinished(extra);
+  if (kind === 'rejected') return askRejected(extra);
+  if (kind === 'rounds') console.log(`\nThe supervisor has handed out ${extra.rounds} rounds of work and wants to go on: ${extra.report}\nNext: ${extra.parts.join(', ')}`);
   if (!process.stdin.isTTY) { console.log(`${QUESTIONS[kind]} No (there is no keyboard to answer from)`); return false; }
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   rl.on('SIGINT', stop);
@@ -94,6 +97,14 @@ async function askUnfinished({ title, error, others, waiting }) {
     const a = (await rl.question(`[c] continue this part, ${others.length ? `[o] let ${nameOf(others[0])} finish it, ` : ''}[N] go on without it: `)).trim().toLowerCase();
     return a === 'c' ? 'again' : a === 'o' && others.length ? { to: others[0] } : false;
   } finally { rl.close(); }
+}
+
+async function askRejected({ title, times, issues }) {
+  console.log(`\nThe supervisor has sent "${title}" back ${times} times and still does not accept it:\n${issues.map((i) => `  - ${i}`).join('\n')}`);
+  if (!process.stdin.isTTY) return false;
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  rl.on('SIGINT', stop);
+  try { return { t: 'again', u: 'use' }[(await rl.question('[t] let them try again, [u] use it anyway, [N] leave it out: ')).trim().toLowerCase()] ?? false; } finally { rl.close(); }
 }
 
 async function askLimit({ agent, resetsAt, others }) {
@@ -126,9 +137,11 @@ function print(e) {
     for (const s of e.plan.subtasks) console.log(`  [${s.agent}] ${s.title}\n     branch: ${s.agent}-${s.id}\n     files: ${s.files.join(', ')}${s.depends_on.length ? `\n     after: ${s.depends_on.join(', ')}` : ''}${s.skills?.length ? `\n     skills: ${s.skills.join(', ')}` : ''}`);
     for (const [k, name] of [['setup_command', 'setup'], ['check_command', 'build check'], ['test_command', 'tests']]) if (e.plan[k]) console.log(`  ${name}: ${e.plan[k]}  (runs with your normal permissions)`);
     if (e.plan.next_stages?.length) console.log(`  Later stages: ${e.plan.next_stages.map((x) => x.title).join(', ')}`);
-  } else if (e.type === 'lane') console.log(`-- ${e.id}: ${e.state}${e.error ? ` (${e.error})` : ''}`);
+  } else if (e.type === 'round') console.log(`\n${nameOf(e.by)}, the supervisor: ${e.finished ? 'the task is finished.' : `round ${e.round} is done, and there is more to do: ${e.parts.join(', ')}.`}\n${indent(e.report)}`);
+  else if (e.type === 'lane' && e.id === 'supervisor') { if (e.text) console.log(`Supervisor: ${e.text}`); }
+  else if (e.type === 'lane') console.log(`-- ${e.id}: ${e.state}${e.error ? ` (${e.error})` : ''}`);
   else if (e.type === 'commands' && (e.check || e.test)) console.log(`Commands: ${[e.setup && `setup ${e.setup}`, e.check && `check ${e.check}`, e.test && `test ${e.test}`].filter(Boolean).join(', ')}`);
-  else if (e.type === 'check' && e.state !== 'running') console.log(`Build check "${e.command}": ${e.state}${e.state === 'failed' ? `\n${indent(e.output)}` : ''}`);
+  else if (e.type === 'check' && e.state !== 'running') console.log(`${e.test ? 'Tests' : 'Build check'} "${e.command}": ${e.state}${e.state === 'failed' ? `\n${indent(e.output)}` : ''}`);
   else if (e.type === 'part') console.log(`\n[${e.sub.agent}] ${e.sub.title}`);
   else if (e.type === 'compare') for (const o of e.options) console.log(`\n${nameOf(o.agent)}: ${o.files.length} files on ${o.branch}${o.passed === undefined ? '' : o.passed ? ', tests passed' : ', tests failed'}\n${indent(o.summary ?? '')}`);
   else if (e.type === 'handover') console.log(`-- ${e.lane}: ${nameOf(e.agent)} continues`);
@@ -152,7 +165,7 @@ async function main() {
   let parsed;
   const s = { type: 'string' }, b = { type: 'boolean' };
   try {
-    parsed = parseArgs({ allowPositionals: true, options: { repo: s, test: s, setup: s, planner: s, agents: s, timeout: s, port: s, ...Object.fromEntries(CONFIG.agents.flatMap((a) => ['model', 'effort', 'account', 'permissions'].map((k) => [`${a.id}-${k}`, s]))), 'no-open': b, review: b, fix: b, 'max-tokens': s, compare: b, merge: b, file: { type: 'string', multiple: true }, skill: { type: 'string', multiple: true }, 'plan-only': b, yes: b, help: { type: 'boolean', short: 'h' } } });
+    parsed = parseArgs({ allowPositionals: true, options: { repo: s, test: s, setup: s, planner: s, agents: s, timeout: s, port: s, ...Object.fromEntries(CONFIG.agents.flatMap((a) => ['model', 'effort', 'account', 'permissions'].map((k) => [`${a.id}-${k}`, s]))), 'no-open': b, review: b, fix: b, 'max-tokens': s, supervise: b, compare: b, merge: b, file: { type: 'string', multiple: true }, skill: { type: 'string', multiple: true }, 'plan-only': b, yes: b, help: { type: 'boolean', short: 'h' } } });
   } catch (e) { throw new UserError(e.message); }
   const { values: v, positionals } = parsed;
   if (v.help) { console.log(HELP); return 0; }
@@ -214,7 +227,7 @@ async function main() {
   const runId = newRunId();
   interrupted = () => `Stopped. To delete what this run left:\n  ${cleanCommand(runId)}`;
   const common = { repo: v.repo ?? process.cwd(), agents: team, author: CONFIG.author, bins: Object.fromEntries(team.map((a) => [a.id, found[a.id].command])), ask, emit: print, planner: v.planner,
-    test: v.test, setup: v.setup, review: v.review, fix: v.fix, compare: v.compare, autoMerge: v.merge, findTests: true, maxTokens: Number(v['max-tokens']) || 0, record: recordOf(ids), skills: { chosen: (v.skill ?? []).map((x) => x.toLowerCase()) }, planOnly: v['plan-only'], yes: v.yes,
+    test: v.test, setup: v.setup, review: v.review, fix: v.fix, compare: v.compare, supervise: v.supervise, autoMerge: v.merge, findTests: true, maxTokens: Number(v['max-tokens']) || 0, record: recordOf(ids), skills: { chosen: (v.skill ?? []).map((x) => x.toLowerCase()) }, planOnly: v['plan-only'], yes: v.yes,
     idleMs: minutes * 60000, models: Object.fromEntries(ids.map((a) => [a, v[`${a}-model`]])),
     efforts: Object.fromEntries(ids.map((a) => [a, v[`${a}-effort`]])), accounts,
   };

@@ -41,9 +41,9 @@ describe('running a plan', { concurrency: 4 }, () => {
   it('stops on request, keeps what was done, and starts nothing more', async (t) => {
     const x = setup(t);
     const control = new AbortController();
-    const start = Date.now();
+    let start; // from the moment of the request
     const r = await x.go(plan(sub('a', 'claude', ['a.txt'], 'WRITE a.txt A\nSAY ready\nSLEEP 60000'), sub('b', 'codex', ['b.txt'], 'WRITE b.txt B', ['a'])), {
-      signal: control.signal, emit: (e) => { x.events.push(e); if (e.text === 'ready') control.abort(); },
+      signal: control.signal, emit: (e) => { x.events.push(e); if (e.text === 'ready') { start = Date.now(); control.abort(); } },
     });
     assert.equal(r.status, 'stopped');
     assert.ok(Date.now() - start < 40000);

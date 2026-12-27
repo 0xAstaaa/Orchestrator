@@ -18,7 +18,7 @@ import { orchestrate, clean, undoMerge, nextStep, readRun, newRunId, isRunId, de
 
 const WEB = path.join(import.meta.dirname, '..', 'web');
 const FILES = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/worker.js': ['worker.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/icon.svg': ['icon.svg', 'image/svg+xml'] };
-const ENDED = ['planned', 'declined', 'failed', 'conflict', 'kept', 'merged', 'stopped', 'interrupted', 'undone'];
+const ENDED = ['planned', 'declined', 'failed', 'conflict', 'kept', 'merged', 'stopped', 'interrupted', 'undone', 'reported'];
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
 /** Find each agent's program and see whether it is ready. Returns { id: { ok, problem, version, command } }. */
@@ -120,7 +120,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     // Runs from before agents could be chosen used Claude and Codex, the only ones they have settings for.
     agents: Array.isArray(b.agents) ? b.agents.map(String).filter((x) => defOf(x)) : b.accounts ? Object.keys(b.accounts).filter((x) => defOf(x)) : undefined,
     planner: defOf(b.planner) ? b.planner : undefined, test: text(b.test), setup: text(b.setup),
-    review: Boolean(b.review), fix: Boolean(b.fix), auto: Boolean(b.auto), compare: Boolean(b.compare), findTests: b.findTests !== false, maxTokens: Math.max(0, Math.min(1e10, Math.round(Number(b.maxTokens) || 0))), autoMerge: Boolean(b.autoMerge),
+    review: Boolean(b.review), fix: Boolean(b.fix), auto: Boolean(b.auto), compare: Boolean(b.compare), supervise: Boolean(b.supervise) && !b.compare, findTests: b.findTests !== false, maxTokens: Math.max(0, Math.min(1e10, Math.round(Number(b.maxTokens) || 0))), autoMerge: Boolean(b.autoMerge),
     skills: (Array.isArray(b.skills) ? b.skills : []).map(String).slice(0, 50), autoSkills: Boolean(b.autoSkills),
   });
   /** Runs from before options were kept: read what they used from their history. */
@@ -138,13 +138,13 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     if (!task) throw new UserError('Describe the task first.');
     if (b.parent !== undefined) {
       const before = summary(String(b.parent));
-      if (!['merged', 'kept'].includes(before.status)) throw new UserError('Finish this task first.');
+      if (!['merged', 'kept', 'reported'].includes(before.status)) throw new UserError('Finish this task first.');
       return launch({ id: newRunId(), task, folder: before.root, // Extra permissions were given for one task, so a follow-up starts without them.
         options: { ...withModels(optionsOf(before.id), b.models), compare: false, permissions: {} }, parent: before.id, agreed: b.agreed, files: attached });
     }
     if (!String(b.folder ?? '').trim()) throw new UserError('Choose a project folder first.');
     const options = cleanOptions(b);
-    const { planner: _p, test: _t, setup: _s, compare: _c, permissions: _l, ...last } = options;
+    const { planner: _p, test: _t, setup: _s, compare: _c, supervise: _v, permissions: _l, ...last } = options;
     const { root } = await inspectFolder(String(b.folder).trim());
     if (b.queue === true && [...active.values()].some((r) => r.root === root)) {
       accounts.remember(last);
@@ -201,7 +201,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     run.finished = orchestrate({
       runId: id, task, repo: folder.root, home, userHome, agreed, parent, stage, resume: again, options: { ...options, agents: run.team }, signal: stopper.signal, control: run.control,
       agents: team, author, bins: Object.fromEntries(team.map((d) => [d.id, a[d.id].command])),
-      planner: options.planner, test: options.test, setup: options.setup, review: options.review, fix: options.fix, yes: options.auto, compare: options.compare, autoMerge: options.autoMerge, findTests: options.findTests, maxTokens: options.maxTokens, record: recordText(allStats(), run.team), files: uploads.find(files),
+      planner: options.planner, test: options.test, setup: options.setup, review: options.review, fix: options.fix, yes: options.auto, compare: options.compare, supervise: options.supervise, autoMerge: options.autoMerge, findTests: options.findTests, maxTokens: options.maxTokens, record: recordText(allStats(), run.team), files: uploads.find(files),
       skills: { chosen: options.skills, auto: options.autoSkills }, accounts: chosen, models: options.models, efforts: options.efforts,
       ask: (kind, askId) => new Promise((resolve) => { run.answers.set(askId, { kind, resolve }); }),
       emit: (event) => { begun(); for (const send of run.listeners) send(event); },
@@ -415,7 +415,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
           reply = { plan: body.plan };
         }
         run.answers.delete(body.ask);
-        answer.resolve(reply ?? (answer.kind === 'pick' ? String(body.pick ?? '') || false : answer.kind === 'limit' && (['other', 'wait'].includes(body.choice) || typeof body.to === 'string') || answer.kind === 'unfinished' && (body.choice === 'again' || typeof body.to === 'string') ? (body.to ? { to: body.to } : body.choice) : body.yes === true));
+        answer.resolve(reply ?? (answer.kind === 'rejected' ? ['again', 'use'].includes(body.choice) && body.choice : answer.kind === 'pick' ? String(body.pick ?? '') || false : answer.kind === 'limit' && (['other', 'wait'].includes(body.choice) || typeof body.to === 'string') || answer.kind === 'unfinished' && (body.choice === 'again' || typeof body.to === 'string') ? (body.to ? { to: body.to } : body.choice) : body.yes === true));
         return {};
       }
     }
@@ -468,8 +468,8 @@ async function readBody(req, max = 200000) {
 export async function listen(app, port) {
   for (const p of port ? [...Array.from({ length: 20 }, (_, i) => port + i).filter((n) => n < 65536), 0] : [0]) {
     const error = await new Promise((resolve) => {
-      app.server.once('error', resolve);
-      app.server.listen(p, '127.0.0.1', () => { app.server.off('error', resolve); resolve(null); });
+      const failed = (e) => { app.server.off('listening', ready); resolve(e); }, ready = () => { app.server.off('error', failed); resolve(null); };
+      app.server.once('error', failed).once('listening', ready).listen(p, '127.0.0.1');
     });
     const url = `http://127.0.0.1:${error ? p : app.server.address().port}`;
     if (!error) return { url, already: false };

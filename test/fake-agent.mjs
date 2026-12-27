@@ -48,7 +48,25 @@ function commit(subject, description) {
   });
 }
 if (process.env.FAKE_READS && /^(You plan work|Review another)/.test(prompt)) fs.appendFileSync(process.env.FAKE_READS, `${args.join(' ')}\n`);
-if (prompt.startsWith('You plan work')) {
+if (prompt.includes('supervisor')) fs.appendFileSync('../prompts.log', `${prompt}\n=====\n`); // the copies are inside the folder of the run
+if (prompt.startsWith('You are the supervisor')) {
+  const plans = JSON.parse(prompt.split('The task, as the user gave it:\n')[1].split('\n\nThe goal you wrote')[0]);
+  const once = (name) => { try { fs.writeFileSync(`../${name}`, '', { flag: 'wx' }); return true; } catch { return false; } };
+  if (prompt.includes('has finished a part')) {
+    // WANT <file>: not good before the file is there. REFUSE: never good. THINK <ms>: takes that long, once. MUTE: breaks, twice.
+    const asked = prompt.split('What was asked:\n')[1].split('\n\nWhat the agent says:')[0], issues = [], id = process.cwd().split(/[\\/]/).at(-1);
+    for (const [, cmd, rest] of asked.matchAll(/^(WANT|REFUSE|THINK|MUTE) ?(.*)$/gm)) {
+      if (cmd === 'WANT' && !fs.existsSync(rest)) issues.push(`WRITE ${rest} yes`);
+      if (cmd === 'REFUSE') issues.push('This is still wrong.');
+      if (cmd === 'THINK' && once(`${id}-thought`)) { fs.writeFileSync(`../${id}-thinking`, ''); await new Promise((r) => setTimeout(r, Number(rest))); }
+      if (cmd === 'MUTE' && (once('mute1') || once('mute2'))) process.exit(1);
+    }
+    reply('', { verdict: issues.length ? 'needs_changes' : 'good', issues });
+  } else {
+    const next = plans[0].rounds?.[Number(prompt.match(/This was round (\d+)/)[1]) - 1] ?? (plans[0].endless ? plans[0].endless : null);
+    reply('', next ? { finished: false, report: 'More is needed.', subtasks: next } : { finished: true, report: 'All done and checked.', subtasks: [] });
+  }
+} else if (prompt.startsWith('You plan work')) {
   const asked = prompt.slice(prompt.indexOf('The task:\n') + 10);
   const plans = JSON.parse(/^Stage \d+: /.test(asked) ? asked.split('\n\n')[1] : asked); // a stage has its plan as its goal
   if (process.env.FAKE_PROMPTS) fs.appendFileSync(process.env.FAKE_PROMPTS, `${prompt}\n=====\n`);

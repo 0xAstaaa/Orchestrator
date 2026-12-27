@@ -270,6 +270,13 @@ dialog.drawer[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); an
 .later ol { list-style: decimal; padding-left: 1.5rem; display: grid; gap: 0.625rem; }
 .later ol.gone { opacity: 0.45; text-decoration: line-through; }
 
+/* A supervised team */
+.lane.leads { background: color-mix(in oklab, var(--agent) 5%, transparent); }
+.checks { display: grid; gap: inherit; }
+.checks[hidden] { display: none; }
+.facts .report > div { max-height: 18rem; overflow: auto; margin-top: 0.5rem; max-width: 75ch; }
+.facts .report summary { font-weight: 600; }
+
 /* Permissions */
 .level { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.125rem 0.875rem; }
 .level dt { color: var(--soft); }

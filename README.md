@@ -168,9 +168,24 @@ If you turned on both starting without the plan and merging without asking, the 
 
 Set **Ask me at this many million tokens** in **Options**, and the task pauses there and asks. You can go on for the same amount again, or stop and continue another day. It counts everything the agents read and write, including text they read again. Claude is stopped at its next commit. Codex, and most other programs, report their tokens only when a part ends, so a task can go over the limit by the size of one part. Each stage of a big task has its own limit.
 
+### Supervised team
+
+Choose **Supervised team** next to **Options**, and the AI that makes the plan also leads the work to the end:
+
+1. It gives out the first parts. You see and accept that plan as usual.
+2. When an agent finishes a part, the supervisor runs your build check and tests on it, reads the changes, and accepts them or sends them back with what to change. Nothing is combined before it is accepted.
+3. Agents that start later are told what the others did and found.
+4. When all parts are in, the supervisor looks at the whole result. It hands out more work, or calls the task finished and writes you a report.
+
+You are asked when a part was sent back three times and is still not accepted, and after five rounds of work. You can write to the supervisor at any time in its column on the **Agents** tab.
+
+It also works for finding things out, such as a code review or a security test of something you are allowed to test. Put the rules and the scope in the task: they are repeated to every agent. The agents write their findings to files, and the supervisor's report tells you which ones are confirmed. Agents need the **Commands and internet** level to reach a website.
+
+The supervisor only reads. It runs no commands except the ones you accepted in the plan, so work that needs trying out goes to an agent. Each check costs tokens, so this mode uses more than splitting the work. A token limit helps. Cross-checks and automatic fixes are off in this mode, because the supervisor does that work.
+
 ### Compare agents
 
-Turn on **Compare agents** in **Options** to give every agent the whole task. You see their results side by side, with tests, time and tokens, and pick the one to use. The others stay on their own branches.
+Choose **Compare agents** next to **Options** to give every agent the whole task. You see their results side by side, with tests, time and tokens, and pick the one to use. The others stay on their own branches.
 
 ![Two versions of the same task, side by side](docs/compare.png)
 

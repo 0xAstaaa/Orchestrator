@@ -4,7 +4,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { callAgent } from './agents.mjs';
 import { builtIn, canPlan, canRunCommands } from './config.mjs';
-import { planSchema, REVIEW_SCHEMA, plannerPrompt, workerPrompt, reviewPrompt, resumePrompt, fixPrompt, clashPrompt, comparePlan, messagesText, editedPlan, planProblems, pathsOverlap, cleanPlan } from './plan.mjs';
+import { planSchema, REVIEW_SCHEMA, plannerPrompt, workerPrompt, reviewPrompt, resumePrompt, fixPrompt, clashPrompt, comparePlan, messagesText, editedPlan, planProblems, pathsOverlap, cleanPlan, newParts, ROUND_SCHEMA, roundPrompt, supervisePrompt } from './plan.mjs';
 import { UserError, git, tryGit, inspectFolder, prepareFolder, freeBranch, addWorktree, reopenWorktree, commitAll, changedFiles, commitsSince, merge, checkIdentity, ownCommits, clashMarks } from './git.mjs';
 import { levelOf } from './permissions.mjs';
 import { toolsHere } from './find.mjs';
@@ -24,6 +24,8 @@ const eventsOf = (workDir) => {
   return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } }) : [];
 };
 const FIX_ROUNDS = 2;
+const SEND_BACKS = 3; // how often the supervisor returns a part before the user decides
+const ROUNDS = 5; // how often it hands out more work before the user decides
 
 /** Parts of a plan that failed, or never started because of that. */
 const unfinishedParts = (info) => (info.options?.compare ? [] : Object.entries(info.lanes ?? {}).filter(([id, l]) => !/^(fix|clash)-/.test(id) && ['failed', 'skipped'].includes(l.status)));
@@ -38,16 +40,17 @@ function storyOf(runId, home, brought = []) {
     let info;
     try { info = readRun(id, home); } catch { break; }
     const events = eventsOf(path.join(home, 'runs', id));
-    const plan = events.findLast((e) => e.type === 'plan')?.plan;
+    const first = events.findLast((e) => e.type === 'plan')?.plan;
+    const plan = first && { ...first, subtasks: [...first.subtasks, ...events.filter((e) => e.type === 'part').map((e) => e.sub)] };
     const done = events.filter((e) => e.type === 'lane' && e.summary).map((e) => `- ${plan?.subtasks.find((s) => s.id === e.id)?.title ?? e.id}: ${e.summary.slice(0, 1200)}`);
-    const { warnings = [], issues } = events.findLast((e) => e.type === 'changes') ?? {};
+    const { warnings = [], issues, report } = events.findLast((e) => e.type === 'changes') ?? {};
     // Runs from before the open problems were saved have them only in their reviews.
     const open = issues ?? events.filter((e) => e.type === 'review' && e.state === 'done' && e.verdict === 'needs_changes').flatMap((e) => e.issues);
     const left = unfinishedParts(info).map(([part, l]) => {
       const s = plan?.subtasks.find((x) => x.id === part), so = l.status === 'skipped' ? 'never started' : brought.includes(l.tree?.branch) ? 'stopped before it was finished. What it did so far is in the current directory, so finish it instead of starting over' : 'stopped before it was finished, and its work is not in the current directory';
       return `- ${s?.title ?? part}: ${so}. It was asked for like this:\n${(s?.prompt ?? '').slice(0, 4000)}`;
     });
-    parts.unshift(`The user asked: ${info.task.slice(0, 3000)}\nThe goal was: ${(plan?.rewritten_task ?? '').slice(0, 3000)}\nWhat was done:\n${done.join('\n')}${left.length ? `\nNot finished:\n${left.join('\n')}` : ''}${warnings.length ? `\nLeft open: ${warnings.join(' ')}` : ''}${open.length ? `\nProblems the cross-check found, not fixed yet:\n${open.map((i) => `- ${i.slice(0, 600)}`).join('\n')}` : ''}`);
+    parts.unshift(`The user asked: ${info.task.slice(0, 3000)}\nThe goal was: ${(plan?.rewritten_task ?? '').slice(0, 3000)}\nWhat was done:\n${done.join('\n')}${report ? `\nWhat the supervisor reported at the end:\n${report.slice(0, 6000)}` : ''}${left.length ? `\nNot finished:\n${left.join('\n')}` : ''}${warnings.length ? `\nLeft open: ${warnings.join(' ')}` : ''}${open.length ? `\nProblems the cross-check found, not fixed yet:\n${open.map((i) => `- ${i.slice(0, 600)}`).join('\n')}` : ''}`);
     id = info.parent;
   }
   return parts.join('\n\n');
@@ -65,19 +68,21 @@ function storyOf(runId, home, brought = []) {
  *       parent (the finished run this one follows up on), resume (true: carry on with run `runId`),
  *       options (kept in run.json, so the app can continue the run later),
  *       control (an object; gets a message(lane, text) function for talking to a working agent)
+ *       supervise (the planner checks and tests every part, sends it back or accepts it, and hands out more work until the task is done),
  *       findTests (use the commands the planner suggests, once the user has seen them), maxTokens (ask before a task uses more),
  *       record (what the planner should know about earlier results), stage { n, whole } (this run is one stage of a bigger task),
  *       timeoutMs (the most one agent may work on a part), idleMs (how long it may be silent),
- * Everything that happens is sent to emit() and saved in events.jsonl. Questions have the kind git, plan, merge, pick, limit, unfinished or budget.
- * ask() answers yes or no; for plan it may also answer { plan } (edited) or { change } (a wish for another plan); for pick it answers the id of a part; for unfinished it answers 'again', { to: agent id } or false (go on without the part); for limit it answers { to: agent id }, 'other' (any other agent takes over), 'wait' or false.
+ * Everything that happens is sent to emit() and saved in events.jsonl. Questions have the kind git, plan, merge, pick, limit, unfinished, budget, rejected (a part the supervisor did not accept) or rounds.
+ * ask() answers yes or no; for plan it may also answer { plan } (edited) or { change } (a wish for another plan); for pick it answers the id of a part; for unfinished it answers 'again', { to: agent id } or false (go on without the part); for rejected it answers 'again', 'use' or false (leave it out); for limit it answers { to: agent id }, 'other' (any other agent takes over), 'wait' or false.
  * Returns { status, runId, plan, results, error }.
- * Status: planned | declined | failed | conflict | kept | merged | stopped
+ * Status: planned | declined | failed | conflict | kept | merged | reported (nothing to merge, only a report) | stopped
  */
 export async function orchestrate(opts) {
   const { task, bins, agents = builtIn(), author, timeoutMs = 6 * 3600000, idleMs = 25 * 60000, models = {}, efforts = {}, accounts = {}, home = defaultHome(), runId = newRunId(), maxTokens = 0 } = opts;
   const halt = new AbortController(); // stops everything from in here
   const signal = opts.signal ? AbortSignal.any([opts.signal, halt.signal]) : halt.signal;
   const { resume = false, compare = false } = opts;
+  const supervise = Boolean(opts.supervise) && !compare;
   const commandMs = Math.min(timeoutMs, 45 * 60000); // for the user's own test and setup commands
   const ids = agents.map((a) => a.id);
   const defOf = (id) => agents.find((a) => a.id === id) ?? agents[0]; // a continued run may name an agent that is gone
@@ -134,7 +139,7 @@ export async function orchestrate(opts) {
     checkpoint();
     const { n: id } = emit({ type: 'ask', kind, ...extra });
     const reply = await opts.ask(kind, id, extra);
-    const yes = kind === 'limit' ? (reply === 'wait' ? 'wait' : ids.includes(reply?.to) ? reply : reply === 'other') : kind === 'unfinished' ? (reply === 'again' || ids.includes(reply?.to)) && reply : kind === 'pick' ? extra.options.includes(reply) && reply : Boolean(reply);
+    const yes = kind === 'limit' ? (reply === 'wait' ? 'wait' : ids.includes(reply?.to) ? reply : reply === 'other') : kind === 'rejected' ? ['again', 'use'].includes(reply) && reply : kind === 'unfinished' ? (reply === 'again' || ids.includes(reply?.to)) && reply : kind === 'pick' ? extra.options.includes(reply) && reply : Boolean(reply);
     checkpoint();
     emit({ type: 'answer', id, yes, ...(reply?.change ? { change: reply.change } : {}) });
     return kind === 'plan' && yes ? reply : yes;
@@ -225,6 +230,26 @@ export async function orchestrate(opts) {
     }
   };
 
+  // The supervisor does one thing at a time, so its decisions fit together.
+  let boss = info.boss ?? planner, bossLine = Promise.resolve();
+  const bossTurn = (fn) => { const p = bossLine.then(fn); bossLine = p.catch(() => {}); return p; };
+  /** Ask the supervisor. An answer that cannot be read is never taken as a yes. */
+  const askBoss = async (now, prompt, schema, cwd) => {
+    let error;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      emit({ type: 'lane', id: 'supervisor', state: 'working', text: now });
+      if (undelivered.get('supervisor')) { undelivered.set('supervisor', 0); emit({ type: 'delivered', lane: 'supervisor' }); }
+      const r = await call(boss, 'supervisor', { cwd, prompt: prompt + messagesText(messages.get('supervisor') ?? []), schema, files, readable: files.length ? [filesDir] : [], name: `supervisor-${calls + 1}` });
+      checkpoint();
+      if (r.agent !== boss) { boss = r.agent; save({ boss }); }
+      emit({ type: 'lane', id: 'supervisor', state: 'idle' });
+      if (r.ok) return r.data;
+      error = r.error;
+      if (r.limit) break;
+    }
+    throw new UserError(`The supervisor (${nameOf(boss)}) could not check the work: ${error}. Nothing it has not seen was used. Continue the task to try again.`);
+  };
+
   const results = new Map();
   const brought = info.brought ?? []; // branches with unfinished work that this follow-up builds on
   const tools = toolsHere();
@@ -234,10 +259,10 @@ export async function orchestrate(opts) {
   if (opts.control) opts.control.message = (lane, text) => {
     const words = String(text ?? '').trim().slice(0, 4000);
     if (!words) throw new UserError('Write a message first.');
-    if (!plan || !info.approved || closed.has(lane) || ![...plan.subtasks, ...fixes].some((s) => s.id === lane)) throw new UserError('That part is not being worked on, so it cannot get messages.');
+    if (!plan || !info.approved || closed.has(lane) || !(supervise && lane === 'supervisor' && !info.supervised?.finished) && ![...plan.subtasks, ...fixes].some((s) => s.id === lane)) throw new UserError('That part is not being worked on, so it cannot get messages.');
     messages.set(lane, [...messages.get(lane) ?? [], words]);
     undelivered.set(lane, (undelivered.get(lane) ?? 0) + 1);
-    fs.appendFileSync(inboxOf(lane), `${JSON.stringify(words)}\n`);
+    if (lane !== 'supervisor') fs.appendFileSync(inboxOf(lane), `${JSON.stringify(words)}\n`);
     emit({ type: 'message', lane, text: words });
   };
   const finish = (value, extra) => {
@@ -259,7 +284,7 @@ export async function orchestrate(opts) {
   async function makePlan(readFrom, change) {
     let problems;
     for (let attempt = 1; attempt <= 2; attempt++) {
-      const prompt = plannerPrompt(task, { agents, problems, offered, wanted, before: parent ? storyOf(parent.runId, home, brought) : '', change, files, tools, record: opts.record, stage: info.stage });
+      const prompt = plannerPrompt(task, { agents, problems, offered, wanted, before: parent ? storyOf(parent.runId, home, brought) : '', change, files, tools, record: opts.record, stage: info.stage, supervise: supervise && planner });
       const r = await call(planner, 'plan', { cwd: readFrom, prompt, files, readable: files.length ? [filesDir] : [], schema: planSchema(ids), name: `plan-${attempt}` });
       checkpoint();
       if (!r.ok) throw new UserError(`The planner (${nameOf(planner)}) failed: ${r.error}`);
@@ -278,7 +303,7 @@ export async function orchestrate(opts) {
       await killLeftovers(runId);
       emit({ type: 'resume' });
     } else {
-      emit({ type: 'run', runId, task, root: folder.root, branch: folder.branch, planner, folder: folder.state, test: opts.test ?? '', stage: info.stage && { n: info.stage.n }, maxTokens, review: Boolean(opts.review), fix: Boolean(opts.fix), compare, files: files.map((f) => f.name),
+      emit({ type: 'run', runId, task, root: folder.root, branch: folder.branch, planner, folder: folder.state, test: opts.test ?? '', stage: info.stage && { n: info.stage.n }, maxTokens, review: Boolean(opts.review) && !supervise, fix: Boolean(opts.fix), compare, supervise, files: files.map((f) => f.name),
         parent: parent && { id: parent.runId, task: parent.task },
         using: Object.fromEntries(ids.map((a) => [a, { account: accounts[a]?.name, model: models[a], effort: efforts[a], permissions: levelOf(defOf(a)) }])) });
     }
@@ -316,6 +341,7 @@ export async function orchestrate(opts) {
       emit({ type: 'note', text: [brought.length && `This follow-up starts with the unfinished work on ${brought.join(' and ')}.`, brought.length < loose.length && `The work on ${loose.filter((b) => !brought.includes(b)).join(' and ')} does not fit with your project any more, so it stays on its branch.`].filter(Boolean).join(' ') });
     }
 
+    const firstPlan = (p) => ({ ...cleanPlan(p), ...(supervise ? { next_stages: [] } : {}) }); // the supervisor hands out later work itself
     const planFile = path.join(workDir, 'plan.json');
     if (fs.existsSync(planFile)) plan = JSON.parse(fs.readFileSync(planFile, 'utf8'));
     if (!info.approved && compare) {
@@ -325,7 +351,7 @@ export async function orchestrate(opts) {
     } else if (!info.approved) {
       const unmerged = parent && path.join(home, 'runs', parent.runId, 'merged');
       const readFrom = info.merged?.dir ?? (startFrom && fs.existsSync(unmerged) ? unmerged : folder.root);
-      if (!plan) { status('planning'); plan = cleanPlan(await makePlan(readFrom)); }
+      if (!plan) { status('planning'); plan = firstPlan(await makePlan(readFrom)); }
       for (;;) {
         fs.writeFileSync(planFile, JSON.stringify(plan, null, 2));
         emit({ type: 'plan', plan });
@@ -340,7 +366,7 @@ export async function orchestrate(opts) {
         }
         if (reply.change) {
           status('planning');
-          plan = cleanPlan(await makePlan(readFrom, { plan, text: reply.change }));
+          plan = firstPlan(await makePlan(readFrom, { plan, text: reply.change }));
           continue;
         }
         if (reply.plan) {
@@ -384,7 +410,7 @@ export async function orchestrate(opts) {
       fs.rmSync(lock, { force: true });
       return tree;
     };
-    if (redo) save({ checked: null, merged: null });
+    if (redo) save({ checked: null, merged: null, ...(info.supervised ? { supervised: { ...info.supervised, finished: false } } : {}) });
     let merged = await oldTree(info.merged);
     if (merged) await tryGit(merged.dir, 'merge', '--abort');
     else if (info.merged) throw new UserError('The working copies of this task are gone, so it cannot be continued. Start a new task instead.');
@@ -412,10 +438,11 @@ export async function orchestrate(opts) {
       await tryGit(dir, 'clean', '-fdq', ...packages);
     };
     const inShell = (command, dir, log) => run(command, [], { cwd: dir, shell: true, timeoutMs: commandMs, signal, logFile: path.join(workDir, log) });
+    const NEEDS = ['*package.json', '*package-lock.json', '*pnpm-lock.yaml', '*yarn.lock', '*Cargo.toml', '*requirements*.txt', '*pyproject.toml', '*go.mod', '*Gemfile', '*composer.json', '*.csproj', '*pom.xml', '*build.gradle*'];
     let installed; // the dependency files the combined copy was last set up for
     const setUpMerged = async () => {
       if (!cmds.setup || !cmds.softSetup) return;
-      const now = await git(merged.dir, 'ls-files', '-s', '--', '*package.json', '*package-lock.json', '*pnpm-lock.yaml', '*yarn.lock', '*Cargo.toml', '*requirements*.txt', '*pyproject.toml', '*go.mod', '*Gemfile', '*composer.json', '*.csproj', '*pom.xml', '*build.gradle*');
+      const now = await git(merged.dir, 'ls-files', '-s', '--', ...NEEDS);
       if (now === installed) return;
       await inShell(cmds.setup, merged.dir, 'setup.log');
       checkpoint();
@@ -423,6 +450,13 @@ export async function orchestrate(opts) {
       installed = now;
     };
     emit({ type: 'lanes', base: repo.head, branch: repo.branch, combined: merged.branch });
+
+    /** What each part did, for the supervisor and for the agents that start later. */
+    const board = (which = () => true) => plan.subtasks.filter(which).map((s) => {
+      const l = info.lanes[s.id] ?? {};
+      const state = l.accepted ? (l.overruled ? 'kept by the user, although you did not accept it' : 'accepted') : { failed: 'did not finish', left: 'did not finish', skipped: 'never started', done: 'finished, not checked yet', 'no-changes': 'finished, not checked yet', working: 'being worked on' }[l.status] ?? 'not started';
+      return `- ${s.id}, "${s.title}", by ${l.agent ?? s.agent}: ${state}.${l.summary ? ` It says: ${l.summary.replace(/\s+/g, ' ').slice(0, 1500)}` : ''}`;
+    }).join('\n').slice(-30000);
 
     const work = async (sub, tree, again) => {
       const lane = (state, extra = {}) => {
@@ -457,7 +491,7 @@ export async function orchestrate(opts) {
       };
       const mine = skills.filter((s) => sub.skills?.includes(s.id));
       const ownGit = defOf(sub.agent).engine === 'command';
-      const original = workerPrompt(plan, sub, mine, ownGit, files);
+      const original = workerPrompt(plan, sub, mine, ownGit, files, supervise ? board((x) => x.id !== sub.id && info.lanes[x.id]?.accepted) : undefined);
       const o = { cwd: tree.dir, tree, original, inbox: inboxOf(sub.id), files, readable: [...mine.map((s) => s.dir), ...(files.length ? [filesDir] : [])], name: sub.id, committed: () => { noteDelivered(sub.id); return showCommits(); } };
       let r = await call(sub.agent, sub.id, { ...o, prompt: again ? resumePrompt(original) : original });
       // Agents can stop early for reasons that pass. Their commits are safe, so they get one more try from there.
@@ -546,16 +580,74 @@ export async function orchestrate(opts) {
     // After an interruption, finished parts stay finished. When everything was already checked, even failed parts are left alone.
     for (const s of plan.subtasks) {
       const l = info.lanes[s.id];
-      if (!l || !(['done', 'conflict', 'not-picked'].includes(l.status) || info.checked)) continue;
+      if (!l || !(['done', 'conflict', 'not-picked', 'left'].includes(l.status) || l.accepted || info.checked)) continue;
+      if (supervise && !l.accepted && !info.checked && ['done', 'conflict'].includes(l.status)) continue; // the supervisor has not seen it yet
       if (l.status === 'conflict') l.status = 'done'; // try to combine it again
       closed.add(s.id);
       results.set(s.id, { id: s.id, agent: l.agent ?? s.agent, title: s.title, branch: l.tree?.branch, status: l.status, summary: l.summary, tree: l.tree });
       if (l.status === 'done' && !l.merged && (!compare || info.picked === s.id)) { const error = await bringIn(s); if (error) return finish('conflict', { error }); }
     }
 
+    /** Run the build check and the tests in `dir`. What they leave behind goes. */
+    const tryOut = async (dir, lane) => {
+      const tests = [];
+      for (const [kind, command] of [['check', cmds.check], ['test', cmds.test]]) {
+        if (!command) continue;
+        emit({ type: lane ? 'check' : 'test', ...(lane ? { lane, test: kind === 'test' } : {}), command, state: 'running' });
+        const t = await inShell(command, dir, `${lane ?? 'round'}.${kind}.log`);
+        checkpoint();
+        await tidy(dir);
+        const output = (t.stdout + t.stderr).slice(-4000);
+        emit({ type: lane ? 'check' : 'test', ...(lane ? { lane, test: kind === 'test' } : {}), command, state: t.code ? 'failed' : 'passed', output });
+        tests.push({ command, ok: !t.code, output, kind });
+      }
+      return tests;
+    };
+    const readyFor = new Map(); // copy -> the dependency files it was set up for
+    /** The supervisor checks and tests a finished part in the copy it was made in, until it is accepted. Only then may it be combined. */
+    const superviseTo = async (s, tree) => {
+      while (['done', 'no-changes'].includes(results.get(s.id).status)) {
+        const result = results.get(s.id), { returns = 0, feedback, asked = SEND_BACKS } = info.lanes[s.id];
+        const verdict = await bossTurn(async () => {
+          checkpoint();
+          emit({ type: 'review', lane: s.id, by: boss, supervisor: true, state: 'running' });
+          if (cmds.setup && (await tryGit(tree.dir, 'diff', '--quiet', tree.base, 'HEAD', '--', ...NEEDS)).code !== 0) {
+            const now = await git(tree.dir, 'ls-files', '-s', '--', ...NEEDS);
+            if (readyFor.get(tree.dir) !== now) { await inShell(cmds.setup, tree.dir, `${s.id}.setup.log`); checkpoint(); readyFor.set(tree.dir, now); }
+          }
+          const tests = await tryOut(tree.dir, s.id);
+          const diff = await git(tree.dir, 'diff', '--no-ext-diff', '--no-textconv', tree.base, 'HEAD');
+          const v = await askBoss(`Checking \u201c${s.title}\u201d`, supervisePrompt({ task, plan, sub: s, agent: result.agent, summary: result.summary, diff, tests, earlier: feedback, board: board() }), REVIEW_SCHEMA, tree.dir);
+          const issues = (v.issues ?? []).map((i) => String(i).trim()).filter(Boolean);
+          return v.verdict === 'good' || !issues.length && v.verdict !== 'needs_changes' ? { good: true, issues: [] } : { good: false, issues: issues.length ? issues : ['The supervisor did not accept this, but gave no reason. Check your work against what was asked.'] };
+        });
+        emit({ type: 'review', lane: s.id, by: boss, supervisor: true, state: 'done', verdict: verdict.good ? 'good' : 'needs_changes', issues: verdict.issues });
+        if (verdict.good) { saveLane(s.id, { accepted: true }); return; }
+        const words = verdict.issues.map((i) => `- ${i}`).join('\n').slice(0, 12000);
+        let allowed = asked;
+        if (returns >= allowed) {
+          const choice = await ask('rejected', { lane: s.id, title: s.title, agent: result.agent, times: returns, issues: verdict.issues.slice(0, 10) });
+          if (choice === 'use') { saveLane(s.id, { accepted: true, overruled: true }); return; }
+          if (!choice) {
+            const error = 'the supervisor did not accept it';
+            results.set(s.id, { ...result, status: 'failed', error });
+            saveLane(s.id, { status: 'failed' });
+            emit({ type: 'lane', id: s.id, state: 'failed', branch: result.branch, error });
+            return;
+          }
+          allowed = returns + SEND_BACKS;
+        }
+        saveLane(s.id, { status: 'working', returns: returns + 1, feedback: words, asked: allowed });
+        results.delete(s.id);
+        closed.delete(s.id);
+        await workOn({ ...s, agent: result.agent, feedback: words }, tree, false);
+        checkpoint();
+      }
+    };
+
     /** Whether the combined work still builds, before other parts start from it. One try to repair it. */
     const buildCheck = async (s) => {
-      if (!cmds.check) return;
+      if (!cmds.check || supervise) return; // the supervisor tests every part itself
       for (let round = 0; ; round++) {
         await setUpMerged();
         emit({ type: 'check', lane: s.id, command: cmds.check, state: 'running' });
@@ -590,7 +682,9 @@ export async function orchestrate(opts) {
     // Each part starts as soon as the parts it needs are combined. The combined copy itself takes one change at a time.
     let line = Promise.resolve();
     const inTurn = (fn) => { const p = line.then(fn); line = p.catch(() => {}); return p; };
-    const settled = new Map([...results].map(([id, r]) => [id, r.status]));
+    /** A part that only found something out is as good as one that changed files, once the supervisor accepted it. */
+    const stateOf = (id) => (info.lanes[id]?.accepted && results.get(id).status === 'no-changes' ? 'done' : results.get(id).status);
+    const settled = new Map([...results.keys()].map((id) => [id, stateOf(id)]));
     const busyWith = new Map();
     let clash, failure;
     const doPart = async (s) => {
@@ -599,41 +693,91 @@ export async function orchestrate(opts) {
         const old = before && await oldTree(before.tree, s.id);
         return [old || await newTree(s.id, `${s.agent}-${s.id}`, merged.branch), Boolean(old)];
       });
-      await workOn({ ...s, agent: (again && before.agent) || s.agent }, tree, again);
+      const sub = { ...s, agent: (again && before.agent) || s.agent, feedback: before?.feedback };
+      if (supervise && again && !before.accepted && ['done', 'no-changes'].includes(before.status)) { // finished before the interruption, but not checked
+        closed.add(s.id);
+        results.set(s.id, { id: s.id, agent: sub.agent, title: s.title, branch: tree.branch, status: before.status, summary: before.summary, tree });
+      } else await workOn(sub, tree, again);
       checkpoint();
+      if (supervise) await superviseTo(s, tree);
       if (!compare && results.get(s.id).status === 'done') await inTurn(async () => {
         const error = await bringIn(s);
         if (error) { clash ??= error; return; }
         if (plan.subtasks.some((x) => x.depends_on.includes(s.id) && !settled.has(x.id))) await buildCheck(s);
         if (info.status !== 'working' && settled.size + 1 < plan.subtasks.length) status('working');
       });
-      settled.set(s.id, results.get(s.id).status);
+      settled.set(s.id, stateOf(s.id));
     };
-    if (settled.size < plan.subtasks.length) status('working');
-    // A check that was cut off is done again before anything builds on it.
-    const checkAgain = resume && !compare && plan.subtasks.findLast((s) => settled.get(s.id) === 'done' && plan.subtasks.some((x) => x.depends_on.includes(s.id) && !settled.has(x.id) && !info.lanes[x.id]?.tree));
-    if (checkAgain) await buildCheck(checkAgain);
-    while (settled.size < plan.subtasks.length && !signal.aborted) {
-      const open = plan.subtasks.filter((s) => !settled.has(s.id) && !busyWith.has(s.id));
-      for (const s of clash || failure ? [] : open) {
-        if (s.depends_on.some((d) => settled.has(d) && settled.get(d) !== 'done')) {
-          const error = 'a task it needs did not finish';
-          closed.add(s.id);
-          results.set(s.id, { id: s.id, agent: s.agent, title: s.title, status: 'skipped', error });
-          settled.set(s.id, 'skipped');
-          saveLane(s.id, { status: 'skipped' });
-          emit({ type: 'lane', id: s.id, state: 'skipped', error });
-        } else if (s.depends_on.every((d) => settled.has(d))) {
-          busyWith.set(s.id, doPart(s).catch((e) => { failure ??= e; }).finally(() => busyWith.delete(s.id)));
+    const runParts = async () => {
+      if (settled.size < plan.subtasks.length) status('working');
+      // A check that was cut off is done again before anything builds on it.
+      const checkAgain = resume && !compare && plan.subtasks.findLast((s) => settled.get(s.id) === 'done' && plan.subtasks.some((x) => x.depends_on.includes(s.id) && !settled.has(x.id) && !info.lanes[x.id]?.tree));
+      if (checkAgain) await buildCheck(checkAgain);
+      while (settled.size < plan.subtasks.length && !signal.aborted) {
+        const open = plan.subtasks.filter((s) => !settled.has(s.id) && !busyWith.has(s.id));
+        for (const s of clash || failure ? [] : open) {
+          if (s.depends_on.some((d) => settled.has(d) && settled.get(d) !== 'done')) {
+            const error = 'a task it needs did not finish';
+            closed.add(s.id);
+            results.set(s.id, { id: s.id, agent: s.agent, title: s.title, status: 'skipped', error });
+            settled.set(s.id, 'skipped');
+            saveLane(s.id, { status: 'skipped' });
+            emit({ type: 'lane', id: s.id, state: 'skipped', error });
+          } else if (s.depends_on.every((d) => settled.has(d))) {
+            busyWith.set(s.id, doPart(s).catch((e) => { failure ??= e; }).finally(() => busyWith.delete(s.id)));
+          }
         }
+        if (busyWith.size) await Promise.race(busyWith.values());
+        else if (clash || failure) break;
       }
-      if (busyWith.size) await Promise.race(busyWith.values());
-      else if (clash || failure) break;
-    }
-    await Promise.all(busyWith.values()); // also after a stop: nothing may still run when this ends
-    checkpoint();
-    if (failure) throw failure;
+      await Promise.all(busyWith.values()); // also after a stop: nothing may still run when this ends
+      checkpoint();
+      if (failure) throw failure;
+    };
+    await runParts();
     if (clash) return finish('conflict', { error: clash });
+
+    /** The tests of the combined work, once per version of it. */
+    let tried;
+    const tryAll = async () => {
+      const head = await git(merged.dir, 'rev-parse', 'HEAD');
+      if (tried?.head === head) return tried.tests;
+      if (cmds.setup && cmds.softSetup) await setUpMerged();
+      else if (cmds.setup) { await inShell(cmds.setup, merged.dir, 'setup.log'); checkpoint(); }
+      tried = { head, tests: await tryOut(merged.dir) };
+      return tried.tests;
+    };
+    while (supervise && !info.checked && !info.supervised?.finished) {
+      const { rounds = 1, allowed = ROUNDS } = info.supervised ?? {};
+      const next = await bossTurn(async () => {
+        const tests = await tryAll();
+        const changed = (await changedFiles(repo.root, repo.head, merged.branch)).map((f) => f.path);
+        for (let problems, attempt = 1; ; attempt++) {
+          const v = await askBoss('Looking at everything together', roundPrompt({ task, plan, agents, supervisor: boss, files: changed, tests, board: board(), round: rounds, left: allowed - rounds, problems, offered }), ROUND_SCHEMA(ids), merged.dir);
+          const report = String(v.report ?? '').trim().slice(0, 20000);
+          if (v.finished === true) return { finished: true, report };
+          const { subtasks, problems: wrong } = newParts(v.subtasks, plan, ids, rounds + 1);
+          if (!wrong.length) return { finished: false, report, subtasks: subtasks.map((s) => ({ ...s, skills: (s.skills ?? []).filter((id) => offered.some((k) => k.id === id)) })) };
+          if (attempt === 2) throw new UserError(`The supervisor (${nameOf(boss)}) could not hand out more work: ${wrong.join('; ')}. Continue the task to try again.`);
+          problems = wrong;
+        }
+      });
+      emit({ type: 'round', round: rounds, by: boss, finished: next.finished, report: next.report, parts: next.subtasks?.map((s) => s.title) ?? [] });
+      if (next.finished) { save({ supervised: { rounds, allowed, finished: true, report: next.report } }); break; }
+      let limit = allowed;
+      if (rounds >= allowed) {
+        if (!(await ask('rounds', { rounds, more: ROUNDS, report: next.report, parts: next.subtasks.map((s) => s.title) }))) { save({ supervised: { rounds, allowed, finished: true, report: next.report, open: true } }); break; }
+        limit = rounds + ROUNDS;
+      }
+      // What did not finish is behind us now: the new parts were made knowing that.
+      for (const s of plan.subtasks) if (['failed', 'skipped'].includes(results.get(s.id)?.status)) { results.get(s.id).status = 'left'; settled.set(s.id, 'left'); saveLane(s.id, { status: 'left' }); }
+      plan = { ...plan, subtasks: [...plan.subtasks, ...next.subtasks] };
+      fs.writeFileSync(planFile, JSON.stringify(plan, null, 2));
+      for (const sub of next.subtasks) emit({ type: 'part', sub, round: rounds + 1 });
+      save({ supervised: { rounds: rounds + 1, allowed: limit, finished: false } });
+      await runParts();
+      if (clash) return finish('conflict', { error: clash });
+    }
 
     if (compare && !info.picked) {
       const options = [];
@@ -669,12 +813,26 @@ export async function orchestrate(opts) {
 
     const all = plan.subtasks.map((s) => results.get(s.id)).filter((r) => !compare || r.id === info.picked);
     const finished = all.filter((r) => r.status === 'done');
+    const { report, open } = info.supervised ?? {};
+    const partsLeft = all.some((r) => ['failed', 'skipped'].includes(r.status));
+    const doubts = [open && 'The supervisor wanted to go on, but you ended it here.', all.some((r) => info.lanes[r.id]?.overruled) && 'You used work the supervisor had not accepted.'];
+    // A task that only found something out has nothing to merge. Its result is the report.
+    if (supervise && await git(merged.dir, 'rev-parse', 'HEAD') === repo.head && all.some((r) => r.status === 'no-changes')) {
+      emit({ type: 'changes', from: repo.head, to: repo.head, branch: merged.branch, files: [], warnings: [partsLeft && 'Some parts did not finish.', ...doubts].filter(Boolean), issues: [], report });
+      const busy = await removeTrees(repo.root, info.trees);
+      await tryGit(repo.root, 'branch', '-q', '-D', merged.branch);
+      save({ trees: busy, merged: null, branches: info.branches.filter((b) => b !== merged.branch) });
+      return finish('reported');
+    }
     if (!finished.length) return finish('failed', { error: 'None of the agents produced any changes.' });
 
     /** Test the combined work and let each agent read the other's. `parts` are [{ sub, result }]. */
     const check = async (parts) => {
       const found = { test: null, issues: [], author: null, unread: false };
-      if (cmds.test) {
+      if (supervise && cmds.test) { // tested already, unless something came in since
+        const bad = (await tryAll()).find((t) => !t.ok);
+        if (bad) found.test = bad;
+      } else if (cmds.test) {
         status('testing');
         await setUpMerged();
         for (const command of [!cmds.softSetup && cmds.setup, cmds.test].filter(Boolean)) {
@@ -686,7 +844,7 @@ export async function orchestrate(opts) {
           if (t.code !== 0) { found.test = { command, output }; break; }
         }
       }
-      if (opts.review) {
+      if (opts.review && !supervise) {
         status('reviewing');
         const clean = await git(merged.dir, 'rev-parse', 'HEAD');
         await Promise.all(parts.map(async ({ sub, result: r }, i) => {
@@ -709,7 +867,7 @@ export async function orchestrate(opts) {
 
     if (!info.checked || newer) {
       let found = await check(finished.map((r) => ({ sub: plan.subtasks.find((s) => s.id === r.id), result: r })));
-      for (let round = 1; opts.fix && round <= FIX_ROUNDS && (found.test || found.issues.length); round++) {
+      for (let round = 1; opts.fix && !supervise && round <= FIX_ROUNDS && (found.test || found.issues.length); round++) {
         status('fixing');
         found.author ??= finished[0].agent;
         const { done, sub, result, error } = await repair(found, found.test ? 'Fix the failing tests' : 'Fix what the cross-check found');
@@ -718,7 +876,8 @@ export async function orchestrate(opts) {
         found = await check([{ sub, result }]);
       }
       save({ checked: { issues: found.issues, warnings: [
-        finished.length < all.length && 'Some parts did not finish.',
+        (supervise ? partsLeft : finished.length < all.length) && 'Some parts did not finish.',
+        ...doubts,
         found.test && 'The tests failed.',
         found.issues.length && 'The cross-check found problems.',
         found.unread && 'The cross-check could not read everything.',
@@ -727,7 +886,7 @@ export async function orchestrate(opts) {
     }
 
     const head = await git(merged.dir, 'rev-parse', 'HEAD');
-    emit({ type: 'changes', from: repo.head, to: head, branch: merged.branch, files: await changedFiles(repo.root, repo.head, head), warnings: info.checked.warnings, issues: info.checked.issues });
+    emit({ type: 'changes', from: repo.head, to: head, branch: merged.branch, files: await changedFiles(repo.root, repo.head, head), warnings: info.checked.warnings, issues: info.checked.issues, ...(report ? { report } : {}) });
     // Only a test that passed, with nothing else left open, speaks for itself.
     const alone = opts.autoMerge && cmds.test && !info.checked.warnings.length;
     if (!alone) status('approve-merge');

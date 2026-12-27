@@ -19,7 +19,7 @@ const PATHS = {
   plus: 'M12 5v14M5 12h14', file: 'M7 3h7l4 4v14H7zM14 3v4h4', search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14M16 16l4 4', edit: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4',
   command: 'M4 6l6 6-6 6M12 18h8', problem: 'M12 4l9 16H3zM12 10v4M12 17v.01', check: 'M5 12.5l4.5 4.5L19 7.5', branch: 'M7 4v16M7 14c0-4 10-2 10-7M17 4.5v.01', folder: 'M3 6h6l2 2h10v11H3z',
   clock: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16M12 8v4l3 2', close: 'M6 6l12 12M18 6L6 18', up: 'M12 19V5M6 11l6-6 6 6', down: 'M12 5v14M6 13l6 6 6-6', options: 'M4 8h10M18 8h2M4 16h2M10 16h10M16 6v4M8 14v4',
-  theme: 'M12 4a8 8 0 1 0 0 16zM12 4a8 8 0 0 1 0 16', stop: 'M7 7h10v10H7z', undo: 'M9 6L4 11l5 5M4 11h10a5 5 0 0 1 0 10h-3', clip: 'M19 11l-7.5 7.5a4.5 4.5 0 0 1-6.4-6.4L13 4.3a3 3 0 0 1 4.2 4.2l-7.7 7.7a1.5 1.5 0 0 1-2.1-2.1L14 7.500', bell: 'M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5h4', play: 'M8 5l11 7-11 7z', skill: 'M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11M9 8h6', send: 'M5 12h14M13 6l6 6-6 6', github: 'M7 4v16M7 6a2 2 0 1 0 0-.01M17 9v3c0 3-10 2-10 6M17 9a2 2 0 1 0 0-.01',
+  theme: 'M12 4a8 8 0 1 0 0 16zM12 4a8 8 0 0 1 0 16', stop: 'M7 7h10v10H7z', team: 'M12 4a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M12 9v5M5 19v-2.5a2.5 2.5 0 0 1 2.5-2.5h9a2.5 2.5 0 0 1 2.5 2.5V19', undo: 'M9 6L4 11l5 5M4 11h10a5 5 0 0 1 0 10h-3', clip: 'M19 11l-7.5 7.5a4.5 4.5 0 0 1-6.4-6.4L13 4.3a3 3 0 0 1 4.2 4.2l-7.7 7.7a1.5 1.5 0 0 1-2.1-2.1L14 7.500', bell: 'M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5h4', play: 'M8 5l11 7-11 7z', skill: 'M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11M9 8h6', send: 'M5 12h14M13 6l6 6-6 6', github: 'M7 4v16M7 6a2 2 0 1 0 0-.01M17 9v3c0 3-10 2-10 6M17 9a2 2 0 1 0 0-.01',
 };
 const icon = (name) => svg('svg', { class: 'icon', viewBox: '0 0 24 24', 'aria-hidden': 'true' }, svg('path', { d: PATHS[name] }));
 
@@ -148,10 +148,10 @@ const openCommit = attempt(async (runId, c) => {
 /* ---------- Side ---------- */
 const STATUS = {
   planning: 'Planning', 'approve-plan': 'Needs you', working: 'Building', testing: 'Testing', reviewing: 'Cross-checking', fixing: 'Fixing', combining: 'Combining', 'approve-pick': 'Needs you', 'approve-merge': 'Needs you',
-  merged: 'Merged', kept: 'Kept separate', undone: 'Merge undone', declined: 'Cancelled', failed: 'Failed', conflict: 'Work clashed', stopped: 'Stopped', interrupted: 'Interrupted', planned: 'Planned only',
+  merged: 'Merged', kept: 'Kept separate', undone: 'Merge undone', reported: 'Finished with a report', declined: 'Cancelled', failed: 'Failed', conflict: 'Work clashed', stopped: 'Stopped', interrupted: 'Interrupted', planned: 'Planned only',
 };
 const RUNNING = ['planning', 'approve-plan', 'working', 'testing', 'reviewing', 'fixing', 'combining', 'approve-pick', 'approve-merge'];
-const dotOf = (s) => (s.startsWith('approve') ? 'ask' : RUNNING.includes(s) ? 'live' : s === 'merged' ? 'good' : ['failed', 'conflict'].includes(s) ? 'bad' : 'off');
+const dotOf = (s) => (s.startsWith('approve') ? 'ask' : RUNNING.includes(s) ? 'live' : ['merged', 'reported'].includes(s) ? 'good' : ['failed', 'conflict'].includes(s) ? 'bad' : 'off');
 
 const COLORS = [['#b34d12', '#f08a4b'], ['#1763b5', '#5aa7f5'], ['#0c766b', '#45c4b4'], ['#a02c6d', '#f07ab8'], ['#6d6200', '#d3c443'], ['#93372f', '#f58f84'], ['#37691f', '#93cd6c'], ['#51606f', '#adbccb']];
 const toned = new Map();
@@ -180,7 +180,7 @@ const refresh = attempt(look);
 /** A Windows notification when a task needs the user and they are not looking at it. */
 function tell(was, r) {
   if (localStorage.getItem('notify') !== 'on' || !('Notification' in window) || Notification.permission !== 'granted') return;
-  const text = r.asking && r.asking !== was.asking ? { git: 'Your project needs a decision', plan: 'The plan is ready for you', merge: 'The result is ready for you', pick: 'The versions are ready to compare', limit: 'A usage limit was reached', unfinished: 'A part of the task is not finished', budget: 'The token limit is reached' }[r.asking]
+  const text = r.asking && r.asking !== was.asking ? { git: 'Your project needs a decision', plan: 'The plan is ready for you', merge: 'The result is ready for you', pick: 'The versions are ready to compare', limit: 'A usage limit was reached', unfinished: 'A part of the task is not finished', budget: 'The token limit is reached', rejected: 'The supervisor does not accept a part', rounds: 'The supervisor wants to go on' }[r.asking]
     : r.status !== was.status ? { failed: 'The task failed', conflict: 'The agents\u2019 work clashed' }[r.status] : null;
   if (!text || (!document.hidden && document.hasFocus() && location.hash === `#run/${r.id}`)) return;
   const n = new Notification(text, { body: r.task.slice(0, 140), tag: r.id, icon: '/icon.svg' });
@@ -495,7 +495,7 @@ function showForm() {
   watchers.add(drawPicks);
 
   /* Options */
-  const review = el('input', { type: 'checkbox' }), fix = el('input', { type: 'checkbox', checked: true }), auto = el('input', { type: 'checkbox' }), compare = el('input', { type: 'checkbox' }), autoMerge = el('input', { type: 'checkbox' }), findTests = el('input', { type: 'checkbox', checked: true });
+  const review = el('input', { type: 'checkbox' }), fix = el('input', { type: 'checkbox', checked: true }), auto = el('input', { type: 'checkbox' }), split = el('input', { type: 'radio', name: 'mode', checked: true }), supervise = el('input', { type: 'radio', name: 'mode' }), compare = el('input', { type: 'radio', name: 'mode' }), autoMerge = el('input', { type: 'checkbox' }), findTests = el('input', { type: 'checkbox', checked: true });
   const limit = el('input', { id: 'limit', type: 'text', inputMode: 'decimal', placeholder: 'No limit', spellcheck: false });
   const limitTokens = () => Math.round(Number(limit.value.trim().replace(',', '.')) * 1e6);
   const test = el('input', { id: 'test', type: 'text', placeholder: 'Found by itself, or type one', spellcheck: false });
@@ -504,30 +504,36 @@ function showForm() {
   buildPicks();
   built.forEach((a) => picks[a].draw());
   const optionLabel = el('span', {}, 'Options');
-  const drawOptions = () => { const n = [review.checked, auto.checked, compare.checked, autoMerge.checked, !findTests.checked, limit.value.trim(), test.value.trim(), setup.value.trim(), planner.value].filter(Boolean).length; optionLabel.textContent = n ? `Options (${n} set)` : 'Options'; };
-  for (const x of [review, auto, compare, autoMerge, findTests, limit, test, setup, planner]) x.addEventListener('input', drawOptions);
+  const drawOptions = () => { const n = [review.checked, auto.checked, autoMerge.checked, !findTests.checked, limit.value.trim(), test.value.trim(), setup.value.trim(), planner.value].filter(Boolean).length; optionLabel.textContent = n ? `Options (${n} set)` : 'Options'; };
+  for (const x of [review, auto, autoMerge, findTests, limit, test, setup, planner]) x.addEventListener('input', drawOptions);
+  const checks = el('div', { className: 'checks' }, el('label', { className: 'check' }, review, el('span', {}, 'Have each agent check the other\u2019s work')),
+    el('label', { className: 'check' }, fix, el('span', {}, 'Fix problems the tests or checks find', el('span', { className: 'small soft block' }, 'Up to two rounds, before you are asked to merge.'))));
+  const modeLabel = el('span', {}, 'Split the work');
+  const drawMode = () => { modeLabel.textContent = supervise.checked ? 'Supervised team' : compare.checked ? 'Compare agents' : 'Split the work'; checks.hidden = supervise.checked; };
+  for (const x of [split, supervise, compare]) x.addEventListener('change', () => { drawMode(); drawGo(); });
+  const mode = pick([icon('team'), modeLabel], 'How the agents work', '',
+    el('label', { className: 'check' }, split, el('span', {}, 'Split the work', el('span', { className: 'small soft block' }, 'One AI plans, and each agent does its own part.'))),
+    el('label', { className: 'check' }, supervise, el('span', {}, 'Supervised team', el('span', { className: 'small soft block' }, 'The AI that plans also leads. It checks and tests each finished part, sends it back with what to change, and hands out more work until the task is done. Uses more of your plans, so a token limit in Options is a good idea.'))),
+    el('label', { className: 'check' }, compare, el('span', {}, 'Compare agents', el('span', { className: 'small soft block' }, 'Each agent does the whole task, and you pick the best result. Uses more of your plans.'))));
   const options = pick([icon('options'), optionLabel], 'Options', '',
-    el('label', { className: 'check' }, compare, el('span', {}, 'Compare agents', el('span', { className: 'small soft block' }, 'Each agent does the whole task, and you pick the best result. Uses more of your plans.'))),
-    el('label', { className: 'check' }, review, el('span', {}, 'Have each agent check the other\u2019s work')),
-    el('label', { className: 'check' }, fix, el('span', {}, 'Fix problems the tests or checks find', el('span', { className: 'small soft block' }, 'Up to two rounds, before you are asked to merge.'))),
+    checks,
     el('label', { className: 'check' }, auto, el('span', {}, 'Start without showing me the plan')),
     el('label', { className: 'check' }, autoMerge, el('span', {}, 'Merge without asking when everything passes', el('span', { className: 'small soft block' }, 'Only when tests ran, and only if nothing is left open.'))),
     el('label', { className: 'check' }, findTests, el('span', {}, 'Find the project\u2019s tests and build check', el('span', { className: 'small soft block' }, 'You see the commands in the plan before they run. Not used when you skip the plan.'))),
     el('div', { className: 'field' }, el('label', { htmlFor: 'test' }, 'Test command'), test, el('p', { className: 'small soft' }, 'Runs the agents\u2019 new code with your normal permissions, before you decide.')),
     el('div', { className: 'field' }, el('label', { htmlFor: 'setup' }, 'Setup command'), setup, el('p', { className: 'small soft' }, 'Runs in each copy first. Copies start without node_modules and .env files.')),
     el('div', { className: 'field' }, el('label', { htmlFor: 'limit' }, 'Ask me at this many million tokens'), limit, el('p', { className: 'small soft' }, 'Counts everything read and written, repeated reading included. Agents that report only at the end of a part are checked between parts.')),
-    el('div', { className: 'field' }, el('label', { htmlFor: 'planner' }, 'Who plans'), planner));
+    el('div', { className: 'field' }, el('label', { htmlFor: 'planner' }, 'Who plans and supervises'), planner));
 
   const go = el('button', { className: 'button main', type: 'submit', title: 'Ctrl+Enter' }, 'Plan this task');
   const read = (key) => Object.fromEntries(built.map((a) => [a, picks[a][key].value]));
   const box = el('div', { className: 'box' }, task), files = attachments(box);
-  box.append(files.list, el('div', { className: 'box-bar' }, files.button, folderPick.box, agentBox, skillPick.box, options.box, go));
+  box.append(files.list, el('div', { className: 'box-bar' }, files.button, folderPick.box, agentBox, skillPick.box, mode.box, options.box, go));
   /** A project works on one task at a time, so the next one waits. */
   function drawGo() {
     const root = folder.value.trim().toLowerCase(), busy = state.runs.some((r) => r.live && root && r.root.toLowerCase() === root);
     if (!go.disabled) go.textContent = busy ? 'Add to queue' : compare.checked ? 'Compare agents' : 'Plan this task';
   }
-  compare.addEventListener('change', drawGo);
   folder.addEventListener('input', drawGo);
   const form = el('form', { noValidate: true, onsubmit: async (e) => {
     e.preventDefault();
@@ -538,7 +544,7 @@ function showForm() {
     go.disabled = true;
     go.textContent = 'Starting';
     try {
-      const { id, queued } = await api('/api/runs', { queue: true, files: files.ids(), compare: compare.checked, autoMerge: autoMerge.checked, findTests: findTests.checked, maxTokens: limit.value.trim() ? limitTokens() : 0, task: task.value, folder: folder.value, agreed, test: test.value, setup: setup.value, review: review.checked, fix: fix.checked, auto: auto.checked, skills: [...chosenSkills], autoSkills: autoSkills.checked, agents: built.filter((a) => picks[a].on.checked && agentInfo[a]?.ok !== false), planner: planner.value, accounts: read('account'), models: read('model'), efforts: read('effort'), permissions: read('level') });
+      const { id, queued } = await api('/api/runs', { queue: true, files: files.ids(), compare: compare.checked, supervise: supervise.checked, autoMerge: autoMerge.checked, findTests: findTests.checked, maxTokens: limit.value.trim() ? limitTokens() : 0, task: task.value, folder: folder.value, agreed, test: test.value, setup: setup.value, review: review.checked, fix: fix.checked, auto: auto.checked, skills: [...chosenSkills], autoSkills: autoSkills.checked, agents: built.filter((a) => picks[a].on.checked && agentInfo[a]?.ok !== false), planner: planner.value, accounts: read('account'), models: read('model'), efforts: read('effort'), permissions: read('level') });
       sessionStorage.removeItem('draft');
       if (queued) { await refresh(); route(); toast('Added to the queue. It starts when the task before it is done.', true); return; }
       location.hash = `run/${id}`;
@@ -727,7 +733,7 @@ function makeScore(lanes, onCommit, now) {
 /* ---------- One task ---------- */
 function showRun(id) {
   const lanes = new Map(), questions = new Map(), tests = new Map();
-  let run = {}, stage = 'planning', over = false, live = false, planned, changes, last = 0, view = 'plan', titles = {}, base0, draft, editing = false, compared;
+  let run = {}, stage = 'planning', over = false, live = false, planned, changes, last = 0, view = 'plan', titles = {}, base0, draft, editing = false, compared, extra = [];
   const used = new Map(); // agent -> { ms, input, output } for this task
   let skew = 0; // time the task spent interrupted, left out of the timeline
   const now = () => Date.now() - skew;
@@ -832,8 +838,8 @@ function showRun(id) {
   const laneBox = el('div', { className: 'lanes' });
 
   const drawStages = () => {
-    const steps = [['planning', 'Plan'], ['working', 'Build'], run.test && ['testing', 'Test'], run.review && ['reviewing', 'Check'], run.compare && ['approve-pick', 'Pick'], ['approve-merge', 'Merge']].filter(Boolean);
-    const at = stage === 'approve-plan' ? 0 : stage === 'combining' ? 1 : stage === 'fixing' ? steps.findIndex(([k]) => k === (run.review ? 'reviewing' : 'testing')) : stage === 'merged' ? steps.length : steps.findIndex(([k]) => k === stage);
+    const steps = [['planning', 'Plan'], ['working', run.supervise ? 'Build and check' : 'Build'], run.test && !run.supervise && ['testing', 'Test'], run.review && ['reviewing', 'Check'], run.compare && ['approve-pick', 'Pick'], stage !== 'reported' && ['approve-merge', 'Merge']].filter(Boolean);
+    const at = stage === 'approve-plan' ? 0 : stage === 'combining' ? 1 : stage === 'fixing' ? steps.findIndex(([k]) => k === (run.review ? 'reviewing' : 'testing')) : ['merged', 'reported'].includes(stage) ? steps.length : steps.findIndex(([k]) => k === stage);
     const reached = at >= 0 ? at : changes ? steps.length - 1 : base0 ? 1 : 0;
     stages.replaceChildren(...steps.map(([, name], i) => { const s = i < reached ? 'done' : i === reached && !over ? 'now' : ''; return el('li', { data: { s }, 'aria-current': s === 'now' ? 'step' : null }, s === 'done' ? icon('check') : el('i', { className: 'pip' }), el('span', {}, name)); }));
   };
@@ -844,8 +850,9 @@ function showRun(id) {
     lane.count.textContent = plural(lane.commits.length, 'commit');
     lane.spent.textContent = lane.tokens ? `${tokens(lane.tokens)} tokens` : '';
     lane.spent.hidden = !lane.tokens;
+    if (lane.leads) lane.count.hidden = lane.branch.parentNode.hidden = true;
     lane.pulse.hidden = lane.state !== 'working' || over;
-    lane.form.hidden = over || !base0 || !['working', 'waiting'].includes(lane.state);
+    lane.form.hidden = over || !base0 || !['working', 'waiting', 'idle'].includes(lane.state);
   };
   const tick = setInterval(() => { if (!over) { for (const l of lanes.values()) if (l.state === 'working') drawMeta(l); if (view === 'agents') score.later(); } }, 1000);
 
@@ -853,16 +860,21 @@ function showRun(id) {
   function addLane(s) {
     const lane = { sub: s, agent: s.agent, state: 'waiting', acts: [], commits: [], unread: [], who: el('b', {}, NAMES[s.agent]), now: el('span', { className: 'clip' }), pulse: el('i', { className: 'pulse' }), clock: el('span'), count: el('span'), spent: el('span', { title: 'Tokens read and written, repeated reading included' }), tokens: 0, branch: el('span', { className: 'clip' }, `${s.agent}-${s.id}`), feed: makeFeed(`What ${NAMES[s.agent]} is doing: ${s.title}`) };
     lane.feed.setOwner(s.agent);
-    lane.words = el('input', { type: 'text', placeholder: `Message ${NAMES[s.agent]}`, 'aria-label': `Message for ${s.title}`, maxLength: 4000 });
+    lane.words = el('input', { type: 'text', placeholder: s.id === 'supervisor' ? 'Message the supervisor' : `Message ${NAMES[s.agent]}`, 'aria-label': `Message for ${s.title}`, maxLength: 4000 });
     lane.form = el('form', { className: 'lane-say', hidden: true, onsubmit: attempt(async (e) => { e.preventDefault(); if (!lane.words.value.trim()) return; await api(`/api/runs/${id}/message`, { lane: s.id, text: lane.words.value }); lane.words.value = ''; }) },
       lane.words, el('button', { className: 'icon-button', type: 'submit', 'aria-label': 'Send message' }, icon('send')));
     lane.node = el('article', { className: `lane ${tone(s.agent)}`, 'aria-label': s.title }, el('header', { className: 'lane-head' },
       el('div', { className: 'lane-title' }, lane.who, el('h3', { className: 'clip', title: s.title }, s.title)), el('p', { className: 'now' }, lane.pulse, lane.now),
       el('div', { className: 'meta small soft' }, el('span', {}, icon('clock'), lane.clock), lane.count, lane.spent, el('span', { className: 'branch' }, icon('branch'), lane.branch))), lane.feed.node, lane.form);
-    setNow(lane, s.depends_on.length ? `Starts after ${s.depends_on.map((d) => titles[d] ?? d).join(' and ')}` : 'Ready to start');
+    lane.leads = s.id === 'supervisor';
+    if (lane.leads) lane.node.classList.add('leads');
+    lane.round = s.round ?? 1;
+    setNow(lane, lane.leads ? 'Waits for the first finished part' : s.depends_on.length ? `Starts after ${s.depends_on.map((d) => titles[d] ?? d).join(' and ')}` : 'Ready to start');
     lanes.set(s.id, lane);
     drawMeta(lane);
-    laneBox.append(lane.node);
+    // The newest work of a supervised task stands next to the supervisor.
+    const older = [...lanes.values()].find((l) => l !== lane && !l.leads && l.round < lane.round);
+    if (older && !lane.leads) laneBox.insertBefore(lane.node, [...laneBox.children].find((n) => [...lanes.values()].some((l) => l.node === n && !l.leads && l.round < lane.round))); else laneBox.append(lane.node);
   }
 
   /** The Plan tab. While the plan waits for an OK, its parts can be changed. */
@@ -889,10 +901,12 @@ function showRun(id) {
         }) }, icon('skill'), 'Skills'),
         draft.subtasks.length > 1 && el('button', { type: 'button', className: 'button', 'aria-label': `Remove ${s.title}`, onclick: () => { draft.subtasks = draft.subtasks.filter((x) => x !== s); for (const x of draft.subtasks) x.depends_on = x.depends_on.filter((d) => d !== s.id); drawPlan(); } }, icon('close'), 'Remove')), box];
     };
-    const parts = shown.subtasks.map((s) => el('li', { className: `part ${tone(s.agent)}` }, el('p', {}, el('b', {}, NAMES[s.agent])), el('h3', {}, s.title),
+    const partOf = (s) => el('li', { className: `part ${tone(s.agent)}` }, el('p', {}, el('b', {}, NAMES[s.agent])), el('h3', {}, s.title),
       s.depends_on.length > 0 && el('p', { className: 'small' }, `Starts after ${s.depends_on.map((d) => names[d] ?? d).join(' and ')}`),
       el('p', { className: 'small soft wrap' }, `Changes ${s.files.join(', ')}`), skillText(s) && el('p', { className: 'small soft wrap' }, skillText(s)),
-      ...(editing ? controls(s) : []), !s.open && el('details', { className: 'small' }, el('summary', {}, 'Full instructions'), el('div', { className: 'wrap' }, rich(s.prompt)))));
+      ...(editing ? controls(s) : []), !s.open && el('details', { className: 'small' }, el('summary', {}, 'Full instructions'), el('div', { className: 'wrap' }, rich(s.prompt))));
+    const parts = shown.subtasks.map(partOf);
+    const rounds = editing ? [] : [...new Set(extra.map((s) => s.round))].map((n) => [el('h2', {}, `Round ${n}, from the supervisor`), el('ol', { className: 'parts' }, extra.filter((s) => s.round === n).map((s) => { names[s.id] = s.title; return partOf(s); }))]);
     const COMMANDS = [['setup_command', 'Setup'], ['check_command', 'Build check between parts'], ['test_command', 'Tests']];
     const commands = editing ? el('div', { className: 'commands' }, el('h2', {}, 'Commands'), el('p', { className: 'small soft' }, 'Run in the agents\u2019 copies with your normal permissions. They run code the agents wrote. Empty a field to leave it out.'),
       COMMANDS.map(([key, name]) => { const f = el('input', { type: 'text', id: key, value: draft[key] ?? '', placeholder: 'None', spellcheck: false, oninput: () => { draft[key] = f.value; } }); return el('div', { className: 'field' }, el('label', { htmlFor: key }, name), f); }))
@@ -906,7 +920,7 @@ function showRun(id) {
       el('div', {}, el('h2', {}, 'What will be built'), el('p', { className: 'wrap' }, rich(planned.rewritten_task)),
         el('details', {}, el('summary', {}, 'Your original request'), el('p', { className: 'wrap soft' }, run.task)), el('details', {}, el('summary', {}, 'What the planner looked at'), planFeed.node), stages, commands,
         editing && el('form', { className: 'wish', onsubmit: (e) => { e.preventDefault(); if (wish.value.trim()) answerPlan({ change: wish.value }); } }, el('div', { className: 'field' }, el('label', { htmlFor: 'wish' }, 'Want a different plan? Say what to change'), wish), el('button', { className: 'button', type: 'submit' }, 'Plan again'))),
-      el('div', {}, el('h2', {}, shown.subtasks.length === 1 ? 'One part' : `${shown.subtasks.length} parts`), el('p', { className: 'wrap soft' }, rich(planned.reasoning)), el('ol', { className: 'parts' }, parts))));
+      el('div', {}, el('h2', {}, shown.subtasks.length === 1 ? 'One part' : `${shown.subtasks.length} parts`), el('p', { className: 'wrap soft' }, rich(planned.reasoning)), run.supervise && el('p', { className: 'wrap soft' }, `${NAMES[run.planner]} supervises: it checks and tests each part when it is finished, and hands out more work if the task needs it.`), el('ol', { className: 'parts' }, parts), rounds.flat())));
   }
   const planBody = () => { const clean = { ...draft, subtasks: draft.subtasks.map(({ open, ...s }) => s) }; return JSON.stringify(clean) === JSON.stringify(planned) ? { yes: true } : { yes: true, plan: clean }; };
   const answerPlan = (body) => reply([...questions.values()].find((q) => q.kind === 'plan'), body)();
@@ -914,13 +928,13 @@ function showRun(id) {
   /** What can be done once the task is over. */
   function drawAfter() {
     const r = state.runs.find((x) => x.id === id);
-    const done = ['merged', 'kept'].includes(stage);
+    const done = ['merged', 'kept'].includes(stage), ready = done || stage === 'reported';
     goOn.hidden = !over || !r?.next;
     goOn.textContent = r?.next === 'merge' ? 'Merge now' : stage === 'merged' ? 'Finish the rest' : 'Continue';
     tryIt.hidden = !done && stage !== 'approve-merge';
     github.hidden = !done;
     undo.hidden = !over || stage !== 'merged';
-    if (!over || !done || ask.querySelector('.follow')) return;
+    if (!over || !ready || ask.querySelector('.follow')) return;
     const words = el('textarea', { rows: 1, 'aria-label': 'Follow-up', placeholder: 'What should change or come next?', onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); } } });
     const send = el('button', { className: 'button main', type: 'submit' }, 'Plan follow-up');
     const form = el('form', { className: 'follow', onsubmit: attempt(async (e) => {
@@ -943,13 +957,15 @@ function showRun(id) {
     const reviews = [...lanes.values()].map((l) => l.review).filter((r) => r?.state === 'done');
     const issues = changes.issues?.length ?? reviews.reduce((n, r) => n + (r.issues?.length ?? 0), 0);
     const fixed = Boolean(changes.issues) && !issues && reviews.some((r) => r.verdict === 'needs_changes');
-    facts.replaceChildren(el('p', {}, el('strong', {}, `${plural(changes.files.length, 'file')} changed`), counts(total)),
+    if (changes.report) facts.replaceChildren(el('details', { className: 'report', open: true }, el('summary', {}, 'What the supervisor reports'), el('div', { className: 'wrap', tabIndex: 0 }, rich(changes.report)))); else facts.replaceChildren();
+    facts.append(el('p', {}, el('strong', {}, `${plural(changes.files.length, 'file')} changed`), counts(total)),
       ...[...tests.values()].filter((t) => !t.lane).map((t) => el('p', { className: t.state === 'failed' ? 'bad' : '' }, icon(t.state === 'failed' ? 'problem' : 'check'), el('code', {}, t.command), t.state)),
-      ...(reviews.length ? [el('p', {}, icon(issues ? 'problem' : 'check'), issues ? `Cross-check found ${plural(issues, 'problem')}, listed under each agent` : fixed ? 'The problems the cross-check found were fixed' : 'Cross-check found no problems')] : []),
+      ...(reviews.length && !run.supervise ? [el('p', {}, icon(issues ? 'problem' : 'check'), issues ? `Cross-check found ${plural(issues, 'problem')}, listed under each agent` : fixed ? 'The problems the cross-check found were fixed' : 'Cross-check found no problems')] : []),
       ...changes.warnings.filter((w) => !/^The (tests|cross)/.test(w)).map((w) => el('p', { className: /No tests/.test(w) ? 'soft' : 'bad' }, w)),
       ...(used.size ? [el('details', {}, el('summary', { className: 'small' }, 'Time and tokens'), el('table', { className: 'small' }, el('thead', {}, el('tr', {}, ['Agent', 'Time', 'Tokens read', 'Tokens written'].map((h) => el('th', {}, h)))),
         el('tbody', {}, [...used].map(([a, u]) => el('tr', {}, el('th', {}, NAMES[a]), el('td', {}, duration(u.ms)), el('td', {}, u.input ? tokens(u.input) : 'Not reported'), el('td', {}, u.output ? tokens(u.output) : 'Not reported'))))))] : []),
       ...[...tests.values()].filter((t) => t.output && !t.lane).map((t) => el('details', { open: t.state === 'failed' }, el('summary', { className: 'small' }, `Output of ${t.command}`), el('pre', { className: 'wrap', tabIndex: 0 }, t.output))));
+    if (!changes.files.length) { views.result.firstChild.lastChild.replaceWith(el('p', { className: 'empty' }, 'No files were changed.')); return; }
     try { const box = changesView(await getDiff(id, changes.from, changes.to)); views.result.firstChild.lastChild.replaceWith(box); } catch (e) { diffBox.replaceChildren(e.message); }
   });
   const resultNode = el('div', { className: 'result' }, facts, diffBox);
@@ -980,7 +996,7 @@ function showRun(id) {
       over = !RUNNING.includes(stage);
       const text = {
         planning: 'Planning', 'approve-plan': 'The plan is ready for you', working: 'Agents are building', testing: 'Testing the combined work', reviewing: 'The agents are checking each other', combining: 'Two parts changed the same lines, and an agent is combining them', 'approve-pick': 'The versions are ready to compare', fixing: 'Fixing what the checks found', 'approve-merge': 'The result is ready for you',
-        merged: `Merged into ${e.branch}`, undone: 'The merge was undone. The agents\u2019 branches are still there', kept: `Not merged. The combined work is on the branch ${e.branch}`, declined: 'Cancelled. Your project was not changed',
+        merged: `Merged into ${e.branch}`, undone: 'The merge was undone. The agents\u2019 branches are still there', reported: 'Finished. Nothing had to change in your project', kept: `Not merged. The combined work is on the branch ${e.branch}`, declined: 'Cancelled. Your project was not changed',
         interrupted: 'Interrupted because Orchestrator was closed. Commits made so far are on the agents\u2019 branches', stopped: 'Stopped. Commits made so far are on the agents\u2019 branches',
       }[stage] ?? STATUS[stage];
       const using = Object.keys(run.using ?? {}).map((a) => { const u = run.using[a]; const bits = [u?.account !== 'Main account' && u?.account, u?.model, u?.effort && `${u.effort} effort`, ['commands', 'full'].includes(u?.permissions) && levelName(a, u.permissions).toLowerCase()].filter(Boolean); return bits.length ? `${NAMES[a]}: ${bits.join(', ')}` : ''; }).filter(Boolean);
@@ -994,6 +1010,8 @@ function showRun(id) {
         drawAsk();
         planSpin.hidden = true;
         if (!planned) planNow.textContent = 'What the planner did';
+        const lead = lanes.get('supervisor');
+        if (lead?.state === 'idle') setNow(lead, ['merged', 'kept', 'reported'].includes(stage) ? 'Finished' : 'Stopped');
         for (const l of lanes.values()) { if (['working', 'waiting'].includes(l.state)) { l.state = 'off'; setNow(l, stage === 'stopped' ? 'Stopped' : 'Did not finish'); } drawMeta(l); }
         score.finish(Math.max(...[...lanes.values()].map((l) => l.ended ?? last), 0) || last);
       }
@@ -1001,7 +1019,7 @@ function showRun(id) {
       drawAfter();
       if (stage === 'fixing') resultLoaded = false;
       if (['working', 'fixing', 'combining'].includes(stage)) show('agents');
-      if (stage === 'approve-merge' || stage === 'approve-pick') show('result');
+      if (['approve-merge', 'approve-pick', 'reported'].includes(stage)) show('result');
       if (live) refresh();
     },
     plan(e) {
@@ -1009,7 +1027,9 @@ function showRun(id) {
       titles = Object.fromEntries(planned.subtasks.map((s) => [s.id, s.title]));
       lanes.clear();
       laneBox.replaceChildren();
+      extra = [];
       drawPlan();
+      if (run.supervise) addLane({ id: 'supervisor', title: 'Supervisor', agent: run.planner, depends_on: [], files: [] });
       planned.subtasks.forEach(addLane);
       views.agents.replaceChildren(score.node, laneBox);
       show('plan');
@@ -1020,9 +1040,20 @@ function showRun(id) {
       score.finish(undefined);
       drawAsk();
     },
-    part(e) { titles[e.sub.id] = e.sub.title; addLane(e.sub); },
+    part(e) {
+      titles[e.sub.id] = e.sub.title;
+      const s = e.round ? { ...e.sub, round: e.round } : e.sub;
+      addLane(s);
+      if (e.round) { extra.push(s); drawPlan(); }
+    },
+    round(e) {
+      const lead = lanes.get('supervisor');
+      if (e.finished) { lead.state = 'done'; setNow(lead, 'The task is finished'); drawMeta(lead); }
+      lead.feed.add(el('li', {}, el('div', { className: `review ${tone(e.by)}` }, el('h3', {}, e.finished ? 'The task is finished' : `Round ${e.round} is done, and there is more to do`), el('div', { className: 'wrap' }, rich(e.report)),
+        e.parts.length > 0 && el('ul', { className: 'bullets' }, e.parts.map((p) => el('li', {}, p))))));
+    },
     message(e) {
-      const lane = lanes.get(e.lane), note = el('span', { className: 'small soft block' }, 'Arrives with the next commit');
+      const lane = lanes.get(e.lane), note = el('span', { className: 'small soft block' }, lane.leads ? 'Read before the next check' : 'Arrives with the next commit');
       lane.unread.push(note);
       lane.feed.add(el('li', { className: 'mine' }, el('span', { className: 'wrap' }, e.text), note));
     },
@@ -1031,9 +1062,16 @@ function showRun(id) {
     lane(e) {
       const lane = lanes.get(e.id);
       lane.state = e.state;
+      if (lane.leads) {
+        if (e.state === 'working') { lane.started ??= e.at; lane.ended = undefined; } else lane.ended = e.at;
+        setNow(lane, e.text ?? 'Waits for the next finished part');
+        drawMeta(lane);
+        score.later();
+        return;
+      }
       if (e.branch) lane.branch.textContent = e.branch;
       lane.branch.title = lane.branch.textContent;
-      if (e.state === 'working') { lane.started ??= e.at; lane.ended = undefined; lane.now.classList.remove('bad'); setNow(lane, 'Starting'); } else {
+      if (e.state === 'working') { lane.started ??= e.at; lane.ended = undefined; lane.now.classList.remove('bad'); setNow(lane, lane.review?.supervisor && lane.review.verdict === 'needs_changes' ? 'Changing what the supervisor asked for' : 'Starting'); } else {
         if (lane.started) lane.ended ??= e.at;
         setNow(lane, { done: 'Finished', failed: `Failed: ${e.error}`, 'no-changes': 'Finished without changing anything', skipped: `Skipped: ${e.error}`, conflict: `Finished, but ${e.error}`, 'not-picked': 'Finished, but another version was picked' }[e.state]);
         lane.now.classList.toggle('bad', ['failed', 'conflict'].includes(e.state));
@@ -1083,20 +1121,29 @@ function showRun(id) {
       const u = used.get(e.agent) ?? { ms: 0, input: 0, output: 0 };
       u.ms += e.ms ?? 0; u.input += e.input ?? 0; u.output += e.output ?? 0;
       used.set(e.agent, u);
-      const lane = e.kind === 'work' && lanes.get(e.lane);
+      const lane = (e.kind === 'work' || e.lane === 'supervisor') && lanes.get(e.lane);
       if (lane) { lane.tokens += (e.input ?? 0) + (e.output ?? 0); drawMeta(lane); }
     },
     compare(e) { compared = e; openTabs(); },
     commands(e) { run.test = e.test; drawStages(); },
     check(e) {
       const lane = lanes.get(e.lane), say = (cls, lead, text) => el('details', { className: `step ${cls}` }, el('summary', {}, lead, el('span', { className: 'clip' }, text)), el('pre', { className: 'wrap', tabIndex: 0 }, `${e.command}${e.output ? `\n\n${e.output}` : ''}`));
-      const item = el('li', {}, e.state === 'running' ? say('', el('span', { className: 'spin' }), 'Checking that everything still builds') : e.state === 'passed' ? say('', icon('check'), 'Everything still builds') : say('bad', icon('problem'), 'The build check failed'));
+      const item = el('li', {}, e.state === 'running' ? say('', el('span', { className: 'spin' }), e.test ? 'Running the tests' : 'Checking that everything still builds') : e.state === 'passed' ? say('', icon('check'), e.test ? 'Tests passed' : 'Everything still builds') : say('bad', icon('problem'), e.test ? 'Tests failed' : 'The build check failed'));
       if (lane.checking) lane.checking.replaceWith(item); else lane.feed.add(item);
       lane.checking = e.state === 'running' ? item : null;
     },
     review(e) {
       const lane = lanes.get(e.lane), by = NAMES[e.by];
       lane.review = e;
+      if (e.supervisor) {
+        const good = e.verdict === 'good', text = e.state === 'running' ? 'The supervisor is testing and checking this' : good ? 'Accepted by the supervisor' : `Sent back by the supervisor with ${plural(e.issues.length, 'point')}`;
+        setNow(lane, text);
+        if (e.state === 'running') return;
+        const points = () => e.issues.length > 0 && el('ul', { className: 'bullets' }, e.issues.map((i) => el('li', { className: 'wrap' }, rich(i))));
+        lane.feed.add(el('li', {}, el('div', { className: `review ${tone(e.by)}` }, el('h3', {}, text), points())));
+        lanes.get('supervisor').feed.add(el('li', {}, el('details', { className: `step ${good ? '' : 'bad'}` }, el('summary', {}, icon(good ? 'check' : 'undo'), el('span', { className: 'clip' }, `${good ? 'Accepted' : 'Sent back'}: ${lane.sub.title}`)), points() || el('p', { className: 'small soft' }, 'Nothing had to change.'))));
+        return;
+      }
       const box = el('div', { className: `review ${tone(e.by)}` }, el('h3', {}, e.state === 'running' ? `${by} is checking this work` : { good: `${by} checked this and found no problems`, needs_changes: `${by} found ${plural(e.issues.length, 'problem')}`, failed: `${by} could not check this` }[e.verdict]),
         e.issues?.length > 0 && el('ul', { className: 'bullets' }, e.issues.map((i) => el('li', { className: 'wrap' }, rich(i)))));
       if (e.state === 'done') lane.feed.add(el('li', {}, box)); else setNow(lane, `${by} is checking this work`);
@@ -1130,10 +1177,12 @@ function showRun(id) {
     const yes = { yes: true }, no = { yes: false }, unsaved = e.state === 'unsaved';
     const [text, detail, ...buttons] = {
       git: () => [unsaved ? 'Commit your unsaved changes first?' : 'Set up git in this folder?', unsaved ? `${plural(e.count, 'file')}: ${e.changes?.join(', ')}` : 'The agents need it to work on separate branches. Your files stay as they are.', [unsaved ? 'Commit and continue' : 'Set up git', yes], ['Cancel', no]],
-      plan: () => ['Start the agents with this plan?', `${wide()}You can still change the parts above. ${wide() ? '' : 'Your project stays as it is until you merge.'}`, ['Start agents', planBody], ['Cancel', no]],
+      plan: () => ['Start the agents with this plan?', `${wide()}${run.supervise ? 'The supervisor can hand out more work later, with the same permissions and commands. ' : ''}You can still change the parts above. ${wide() ? '' : 'Your project stays as it is until you merge.'}`, ['Start agents', planBody], ['Cancel', no]],
       merge: () => [`Merge this into ${e.branch}?`, 'The agents\u2019 branches stay, so you can look back at each commit.', [`Merge into ${e.branch}`, yes], ['Keep separate', no]],
       pick: () => ['Which version do you want?', 'The other versions stay on their own branches.', ...e.options.map((o) => [`Use ${NAMES[compared?.options.find((x) => x.id === o)?.agent] || o}\u2019s`, { pick: o }]), ['Stop here', no]],
       budget: () => [`This task has used ${tokens(e.used)} tokens`, `Your limit was ${tokens(e.allowed)}. When you stop, the work so far is kept and you can continue later.`, [`Go on for ${tokens(e.more)} more`, yes], ['Stop here', no]],
+      rejected: () => [`The supervisor does not accept \u201c${e.title}\u201d`, `It was sent back ${plural(e.times, 'time')}. Still open: ${e.issues.join(' ')}`.slice(0, 700), ['Let them try again', { choice: 'again' }], ['Use it anyway', { choice: 'use' }], ['Leave it out', no]],
+      rounds: () => [`The supervisor wants to go on after ${plural(e.rounds, 'round')}`, `${e.report} Next: ${e.parts.join(', ')}.`.slice(0, 700), [`Go on, up to ${e.more} more rounds`, yes], ['End it here', no]],
       unfinished: () => [`\u201c${e.title}\u201d is not finished`, `${NAMES[e.agent]}: ${e.error}. Its commits are safe.${e.waiting?.length ? ` Without it, ${e.waiting.join(' and ')} cannot start.` : ''}`,
         ['Continue this part', { choice: 'again' }], ...(e.others ?? []).slice(0, 2).map((a) => [`Let ${NAMES[a]} finish it`, { to: a }]), ['Go on without it', no]],
       limit: () => [`${NAMES[e.agent]} has reached its usage limit`, `${e.account ? `Account: ${e.account}. ` : ''}${e.resetsAt ? `It resets ${resetText(e.resetsAt)}. ` : ''}Work done so far is safe. Waiting only works while Orchestrator stays open.`,
