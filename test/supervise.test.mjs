@@ -32,10 +32,11 @@ describe('supervised tasks', { concurrency: 3 }, () => {
   });
   it('hands out more work until it is finished, also after a stop', async (t) => {
     const x = setup(t);
-    const p = { ...plan(sub('a', 'codex', ['a.txt'], 'WRITE a.txt A')), next_stages: [{ title: 'x', goal: 'y' }], rounds: [[{ ...sub('a', 'codex', ['c.txt'], 'NEEDS a.txt\nWRITE c.txt C'), skills: [] }], [{ ...sub('d', 'claude', ['d.txt'], 'ONCE ../stopped\nNEEDS c.txt\nWRITE d.txt D'), skills: [] }]] };
+    const p = { ...plan(sub('a', 'codex', ['a.txt'], 'WRITE a.txt A')), next_stages: [{ title: 'x', goal: 'y' }], rounds: [[{ ...sub('a', 'codex', ['c.txt'], 'NEEDS a.txt\nWRITE c.txt C'), skills: [] }], [{ ...sub('d', 'claude', ['d.txt'], 'WAIT ../go\nNEEDS c.txt\nWRITE d.txt D'), skills: [] }]] };
     const control = new AbortController();
-    const s = await x.go(p, { ...o, signal: control.signal, emit: (e) => { x.events.push(e); if (e.type === 'lane' && e.id === 'd' && e.state === 'working') setTimeout(() => control.abort(), 300); } });
+    const s = await x.go(p, { ...o, signal: control.signal, emit: (e) => { x.events.push(e); if (e.type === 'lane' && e.id === 'd' && e.state === 'working') control.abort(); } });
     assert.equal(s.status, 'stopped');
+    fs.writeFileSync(path.join(x.home, 'runs', s.runId, 'go'), ''); // before this, the part cannot finish, however fast the computer is
     const r = await x.go(p, { ...o, runId: s.runId, resume: true });
     assert.equal(r.status, 'merged', r.error);
     assert.ok(['a.txt', 'c.txt', 'd.txt'].every(x.has));
