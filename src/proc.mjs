@@ -18,7 +18,7 @@ export function killAll() {
 }
 
 /** Run a program to completion. `idleMs` ends one that has printed nothing for that long. Never rejects: failures are in the returned object. */
-export function run(file, args, { cwd, env, input, timeoutMs, idleMs, logFile, shell = false, onLine, signal } = {}) {
+export function run(file, args, { cwd, env, input, timeoutMs, idleMs, logFile, shell = false, onLine, onErrLine, signal } = {}) {
   return new Promise((resolve) => {
     const started = Date.now();
     if (signal?.aborted) return resolve({ code: -1, stdout: '', stderr: 'stopped', timedOut: false, stopped: true, ms: 0 });
@@ -54,7 +54,17 @@ export function run(file, args, { cwd, env, input, timeoutMs, idleMs, logFile, s
       rest = lines.pop();
       lines.forEach(onLine);
     });
-    child.stderr.on('data', (d) => { alive(); err.push(d); });
+    const errDecoder = new StringDecoder('utf8');
+    let errRest = '';
+    child.stderr.on('data', (d) => {
+      alive();
+      err.push(d);
+      if (err.length > 5000) err.shift(); // a program that stays open for days must not fill the memory
+      if (!onErrLine) return;
+      const lines = (errRest + errDecoder.write(d)).split('\n');
+      errRest = lines.pop();
+      lines.forEach(onErrLine);
+    });
     child.on('error', (e) => finish(-1, e));
     child.on('close', (code) => finish(code));
     child.stdin.on('error', () => { /* the program exited before reading its input */ });

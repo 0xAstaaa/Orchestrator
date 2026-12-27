@@ -19,7 +19,7 @@ const PATHS = {
   plus: 'M12 5v14M5 12h14', file: 'M7 3h7l4 4v14H7zM14 3v4h4', search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14M16 16l4 4', edit: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4',
   command: 'M4 6l6 6-6 6M12 18h8', problem: 'M12 4l9 16H3zM12 10v4M12 17v.01', check: 'M5 12.5l4.5 4.5L19 7.5', branch: 'M7 4v16M7 14c0-4 10-2 10-7M17 4.5v.01', folder: 'M3 6h6l2 2h10v11H3z',
   clock: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16M12 8v4l3 2', close: 'M6 6l12 12M18 6L6 18', up: 'M12 19V5M6 11l6-6 6 6', down: 'M12 5v14M6 13l6 6 6-6', options: 'M4 8h10M18 8h2M4 16h2M10 16h10M16 6v4M8 14v4',
-  theme: 'M12 4a8 8 0 1 0 0 16zM12 4a8 8 0 0 1 0 16', stop: 'M7 7h10v10H7z', swap: 'M4 9h14M14 5l4 4-4 4M20 15H6M10 11l-4 4 4 4', more: 'M5 12a.75.75 0 1 0 1.5 0 .75.75 0 1 0-1.5 0M11.25 12a.75.75 0 1 0 1.5 0 .75.75 0 1 0-1.5 0M17.5 12a.75.75 0 1 0 1.5 0 .75.75 0 1 0-1.5 0', trash: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13', note: 'M5 4h14v11l-5 5H5zM14 20v-5h5M9 9h6M9 12h3', talk: 'M4 5h16v11h-9l-5 4v-4H4z', team: 'M12 4a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M12 9v5M5 19v-2.5a2.5 2.5 0 0 1 2.5-2.5h9a2.5 2.5 0 0 1 2.5 2.5V19', undo: 'M9 6L4 11l5 5M4 11h10a5 5 0 0 1 0 10h-3', clip: 'M19 11l-7.5 7.5a4.5 4.5 0 0 1-6.4-6.4L13 4.3a3 3 0 0 1 4.2 4.2l-7.7 7.7a1.5 1.5 0 0 1-2.1-2.1L14 7.500', bell: 'M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5h4', play: 'M8 5l11 7-11 7z', skill: 'M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11M9 8h6', send: 'M5 12h14M13 6l6 6-6 6', github: 'M7 4v16M7 6a2 2 0 1 0 0-.01M17 9v3c0 3-10 2-10 6M17 9a2 2 0 1 0 0-.01',
+  theme: 'M12 4a8 8 0 1 0 0 16zM12 4a8 8 0 0 1 0 16', stop: 'M7 7h10v10H7z', phone: 'M8 3h8a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1M11 18h2', out: 'M10 4H5v16h5M15 8l4 4-4 4M19 12H9', swap: 'M4 9h14M14 5l4 4-4 4M20 15H6M10 11l-4 4 4 4', more: 'M5 12a.75.75 0 1 0 1.5 0 .75.75 0 1 0-1.5 0M11.25 12a.75.75 0 1 0 1.5 0 .75.75 0 1 0-1.5 0M17.5 12a.75.75 0 1 0 1.5 0 .75.75 0 1 0-1.5 0', trash: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13', note: 'M5 4h14v11l-5 5H5zM14 20v-5h5M9 9h6M9 12h3', talk: 'M4 5h16v11h-9l-5 4v-4H4z', team: 'M12 4a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5M12 9v5M5 19v-2.5a2.5 2.5 0 0 1 2.5-2.5h9a2.5 2.5 0 0 1 2.5 2.5V19', undo: 'M9 6L4 11l5 5M4 11h10a5 5 0 0 1 0 10h-3', clip: 'M19 11l-7.5 7.5a4.5 4.5 0 0 1-6.4-6.4L13 4.3a3 3 0 0 1 4.2 4.2l-7.7 7.7a1.5 1.5 0 0 1-2.1-2.1L14 7.500', bell: 'M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20.5h4', play: 'M8 5l11 7-11 7z', skill: 'M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11M9 8h6', send: 'M5 12h14M13 6l6 6-6 6', github: 'M7 4v16M7 6a2 2 0 1 0 0-.01M17 9v3c0 3-10 2-10 6M17 9a2 2 0 1 0 0-.01',
 };
 const icon = (name) => svg('svg', { class: 'icon', viewBox: '0 0 24 24', 'aria-hidden': 'true' }, svg('path', { d: PATHS[name] }));
 
@@ -53,7 +53,8 @@ async function api(path, body) {
   let res;
   try {
     res = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {});
-  } catch { throw new Error('Orchestrator is not running. Start it again, then reload this page.'); }
+  } catch { throw new Error(state?.outside ? 'Your computer does not answer. It may be asleep, or Orchestrator was closed.' : 'Orchestrator is not running. Start it again, then reload this page.'); }
+  if (res.status === 401 && state?.outside) { location.reload(); throw new Error('You were logged out.'); }
   const data = await res.json();
   if (!res.ok) throw new Error(data.error);
   return data;
@@ -110,7 +111,7 @@ function parseDiff(text) {
 }
 /** `talk(row, node)` is called when the user chooses a line to say something about; `after(row)` gives what is already said there. */
 function codeRows(file, talk, after) {
-  const LIMIT = 1500;
+  const LIMIT = 400;
   const row = (r) => {
     const node = plain(r);
     if (!talk || r[0] === 'hunk') return node;
@@ -200,9 +201,12 @@ function tone(id) {
 }
 /** The small tile that says which agent something belongs to. Colour is used for nothing else. */
 const mark = (id) => el('span', { className: `mark ${tone(id)}`, 'aria-hidden': 'true' }, (NAMES[id] ?? id).replace(/[^\p{L}\p{N}]/gu, '').slice(0, 2));
+let ahead = 0; // how far the clock of the computer that runs the agents is ahead of this one
 async function look() {
   const before = new Map(state.runs.map((r) => [r.id, r]));
   state = await api('/api/state');
+  ahead = state.now - Date.now();
+  document.body.classList.toggle('outside', Boolean(state.outside));
   const was = JSON.stringify(agentInfo);
   AGENTS = state.agents.map((a) => a.id);
   agentInfo = Object.fromEntries(state.agents.map((a) => [a.id, a]));
@@ -217,7 +221,8 @@ function tell(was, r) {
   const text = r.asking && r.asking !== was.asking ? { git: 'Your project needs a decision', plan: 'The plan is ready for you', merge: 'The result is ready for you', pick: 'The versions are ready to compare', limit: 'A usage limit was reached', unfinished: 'A part of the task is not finished', budget: 'The token limit is reached', rejected: 'The supervisor does not accept a part', rounds: 'The supervisor wants to go on', questions: 'The planner has a question for you' }[r.asking]
     : r.status !== was.status ? { failed: 'The task failed', conflict: 'The agents\u2019 work clashed' }[r.status] : null;
   if (!text || (!document.hidden && document.hasFocus() && location.hash === `#run/${r.id}`)) return;
-  const n = new Notification(text, { body: r.task.slice(0, 140), tag: r.id, icon: '/icon.svg' });
+  let n;
+  try { n = new Notification(text, { body: r.task.slice(0, 140), tag: r.id, icon: '/icon.svg' }); } catch { return; } // some phones have it, but refuse it to pages
   n.onclick = () => { window.focus(); location.hash = `run/${r.id}`; n.close(); };
 }
 /** What a task waits for, in the list. */
@@ -228,7 +233,7 @@ function drawSide() {
   if (now === sideShown) return; // redrawing would take the keyboard focus away
   sideShown = now;
   const page = (link, hash) => { if (location.hash === hash) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current'); };
-  for (const k of ['skills', 'memory', 'schedule']) page(document.getElementById(`${k}-link`), `#${k}`);
+  for (const k of ['skills', 'memory', 'schedule', 'phone']) page(document.getElementById(`${k}-link`), `#${k}`);
   page(document.getElementById('usage'), '#accounts');
   const here = location.hash.replace('#run/', '');
   const waits = (state.queue ?? []).map((q) => el('li', { className: 'waits' }, el('span', { className: 'clip', title: q.task }, q.task), el('span', { className: `small clip ${q.problem ? 'bad' : 'soft'}`, title: q.problem ?? q.root }, q.problem ?? `Waiting for ${base(q.root)}`),
@@ -516,9 +521,9 @@ function showForm() {
     list.querySelector('button')?.focus();
   });
   const folderPick = pick([icon('folder'), folderLabel], 'Project folder', 'wide',
-    el('div', { className: 'field' }, el('label', { htmlFor: 'folder' }, 'Project folder'), folder),
+    el('div', { className: 'field here-only' }, el('label', { htmlFor: 'folder' }, 'Project folder'), folder),
     state.projects.length > 0 && el('div', { className: 'folders' }, state.projects.map((p) => el('button', { type: 'button', title: p, onclick: () => choose(p) }, icon('clock'), base(p)))),
-    el('button', { type: 'button', className: 'button', onclick: () => browse(folder.value.trim()) }, icon('folder'), 'Browse this computer'), list);
+    el('button', { type: 'button', className: 'button here-only', onclick: () => browse(folder.value.trim()) }, icon('folder'), 'Browse this computer'), list);
 
   /* Each agent: take part or not, account, model and effort */
   let picks = {}, built = [], first = true;
@@ -531,7 +536,7 @@ function showForm() {
     built = [...AGENTS];
     for (const agent of built) {
       const p = picks[agent] = { on: el('input', { type: 'checkbox', checked: !leftOut.has(agent) }), account: el('select', { id: `${agent}-account` }), model: el('select', { id: `${agent}-model` }), effort: el('select', { id: `${agent}-effort` }), level: el('select', { id: `${agent}-level` }), means: el('div'), label: el('span', { className: 'clip' }), use: el('p', { className: 'small soft' }) };
-      const field = (key, name) => el('div', { className: 'field' }, el('label', { htmlFor: `${agent}-${key}` }, name), p[key]);
+      const field = (key, name) => el('div', { className: `field ${key === 'level' ? 'here-only' : ''}` }, el('label', { htmlFor: `${agent}-${key}` }, name), p[key]);
       p.draw = () => {
         const text = (s) => s.selectedOptions[0]?.textContent, info = agentInfo[agent], off = !p.on.checked || info?.ok === false && !info.checking;
         const w = busiest(book?.accounts.find((x) => x.id === p.account.value));
@@ -632,8 +637,8 @@ function showForm() {
     el('label', { className: 'check' }, auto, el('span', {}, 'Start without showing me the plan')),
     el('label', { className: 'check' }, autoMerge, el('span', {}, 'Merge without asking when everything passes', el('span', { className: 'small soft block' }, 'Only when tests ran, and only if nothing is left open.'))),
     el('label', { className: 'check' }, findTests, el('span', {}, 'Find the project\u2019s tests and build check', el('span', { className: 'small soft block' }, 'You see the commands in the plan before they run. Not used when you skip the plan.'))),
-    el('div', { className: 'field' }, el('label', { htmlFor: 'test' }, 'Test command'), test, el('p', { className: 'small soft' }, 'Runs the agents\u2019 new code with your normal permissions, before you decide.')),
-    el('div', { className: 'field' }, el('label', { htmlFor: 'setup' }, 'Setup command'), setup, el('p', { className: 'small soft' }, 'Runs in each copy first. Copies start without node_modules and .env files.')),
+    el('div', { className: 'field here-only' }, el('label', { htmlFor: 'test' }, 'Test command'), test, el('p', { className: 'small soft' }, 'Runs the agents\u2019 new code with your normal permissions, before you decide.')),
+    el('div', { className: 'field here-only' }, el('label', { htmlFor: 'setup' }, 'Setup command'), setup, el('p', { className: 'small soft' }, 'Runs in each copy first. Copies start without node_modules and .env files.')),
     el('div', { className: 'field' }, el('label', { htmlFor: 'limit' }, 'Ask me at this many million tokens'), limit, el('p', { className: 'small soft' }, 'Counts everything read and written, repeated reading included. Agents that report only at the end of a part are checked between parts.')),
     el('div', { className: 'field' }, el('label', { htmlFor: 'planner' }, 'Who plans and supervises'), planner));
 
@@ -667,7 +672,7 @@ function showForm() {
       d.showModal();
     } finally { issues.disabled = false; }
   }) }, icon('github'));
-  const when = el('button', { type: 'button', className: 'icon-button', title: 'Start this by itself, again and again', 'aria-label': 'Schedule this task', onclick: attempt(async () => {
+  const when = el('button', { type: 'button', className: 'icon-button here-only', title: 'Start this by itself, again and again', 'aria-label': 'Schedule this task', onclick: attempt(async () => {
     if (!task.value.trim()) { problem.textContent = 'Describe the task first.'; task.focus(); return; }
     if (!folder.value.trim()) { folderPick.toggle(true); return; }
     const w = await askWhen(limit.value.trim());
@@ -730,7 +735,7 @@ function showAccounts() {
   const again = el('button', { type: 'button', className: 'button', onclick: () => loadBook(true) }, 'Check again');
   const books = el('div', { className: 'books' });
   main.replaceChildren(el('div', { className: 'page' }, el('header', {}, el('div', {}, el('h1', {}, 'Agents'), el('p', { className: 'soft' }, 'The coding agents in your config, with their accounts, usage and models. Checking costs nothing.')),
-    el('div', { className: 'row' }, again, el('button', { type: 'button', className: 'button', onclick: attempt(async () => { await api('/api/config/open', {}); toast('The config opened in your editor. Changes show here as soon as you save.', true); }) }, icon('edit'), 'Edit config'), el('button', { type: 'button', className: 'button main', onclick: attempt(() => addAgent()) }, icon('plus'), 'Add agent'))), wrong, books));
+    el('div', { className: 'row here-only' }, again, el('button', { type: 'button', className: 'button', onclick: attempt(async () => { await api('/api/config/open', {}); toast('The config opened in your editor. Changes show here as soon as you save.', true); }) }, icon('edit'), 'Edit config'), el('button', { type: 'button', className: 'button main', onclick: attempt(() => addAgent()) }, icon('plus'), 'Add agent'))), wrong, books));
   async function addAgent() {
     const { presets, file } = await api('/api/config');
     const row = (p) => el('li', {}, el('div', {}, el('h3', {}, p.name), el('p', { className: 'small soft' }, [p.through ? `Runs through ${p.through}\u2019s program` : p.found ? 'Found on this computer' : 'Not installed on this computer', p.key && `needs ${p.key}`].filter(Boolean).join(', '))),
@@ -766,13 +771,13 @@ function showAccounts() {
       await loadBook();
     }) }, info.choices.map((l) => el('option', { value: l.id }, l.name)));
     select.value = now.id;
-    return el('div', { className: 'allowed' }, el('div', { className: 'field' }, el('label', { htmlFor: select.id }, 'Permissions'), select), levelText(now));
+    return el('div', { className: 'allowed' }, el('div', { className: 'field here-only' }, el('label', { htmlFor: select.id }, 'Permissions'), select), levelText(now));
   };
   const card = (a) => {
     const s = a.status;
     return el('article', { className: 'account' },
       el('div', { className: 'account-top' }, el('div', {}, agentInfo[a.agent]?.hasAccounts && el('h3', {}, a.name), el('p', { className: 'small soft wrap' }, s?.signedIn ? [s.email, s.plan && `${s.plan[0].toUpperCase()}${s.plan.slice(1)} plan`].filter(Boolean).join(', ') : s ? s.problem ?? 'Not signed in' : 'Checking')),
-        el('div', { className: 'row small' }, s && !s.signedIn && !s.missing && !s.needsKey && a.canSignIn && el('button', { type: 'button', className: 'button main', onclick: () => signIn(a) }, 'Sign in'), agentInfo[a.agent]?.hasAccounts && el('button', { type: 'button', className: 'link', 'aria-label': `Rename ${a.name}`, onclick: () => rename(a) }, 'Rename'), !a.main && el('button', { type: 'button', className: 'link', 'aria-label': `Remove ${a.name}`, onclick: () => remove(a) }, 'Remove'))),
+        el('div', { className: 'row small here-only' }, s && !s.signedIn && !s.missing && !s.needsKey && a.canSignIn && el('button', { type: 'button', className: 'button main', onclick: () => signIn(a) }, 'Sign in'), agentInfo[a.agent]?.hasAccounts && el('button', { type: 'button', className: 'link', 'aria-label': `Rename ${a.name}`, onclick: () => rename(a) }, 'Rename'), !a.main && el('button', { type: 'button', className: 'link', 'aria-label': `Remove ${a.name}`, onclick: () => remove(a) }, 'Remove'))),
       s?.signedIn && (s.windows?.length ? el('div', { className: 'windows' }, s.windows.map((w) => el('div', { className: 'window' }, el('p', { className: `figure ${w.used >= 100 ? 'bad' : ''}` }, `${Math.round(w.used)}%`), meter(w, `${w.name} used`), el('p', { className: 'small' }, w.name === 'Week' ? 'of this week' : w.name.startsWith('Week') ? w.name : `of ${w.name}`), w.resets && el('p', { className: 'small soft' }, `Resets ${resetText(w.resets)}`)))) : el('p', { className: 'soft small' }, s.problem ?? (agentInfo[a.agent]?.hasAccounts ? 'No usage figures were reported.' : 'Ready. This agent does not report its usage.'))));
   };
   const draw = () => {
@@ -783,7 +788,7 @@ function showAccounts() {
     shown = now;
     wrong.replaceChildren(...state.problems.map((p) => el('p', {}, icon('problem'), el('span', { className: 'wrap' }, p))));
     const record = (a) => { const s = stats[a]; return s?.parts ? el('p', { className: 'small soft' }, [plural(s.parts, 'part'), s.failed && `${s.failed} failed`, s.checked && `${Math.round((s.clean / s.checked) * 100)}% passed the first cross-check`, s.tried && `picked ${s.picked} of ${plural(s.tried, 'time')}`, s.ms > 0 && `${duration(s.ms / s.parts)} per part`, s.input + s.output > 0 && `${tokens((s.input + s.output) / s.parts)} tokens per part`].filter(Boolean).join(', ')) : null; };
-    books.replaceChildren(...AGENTS.map((agent) => el('section', { className: `book ${tone(agent)}` }, el('header', {}, mark(agent), el('div', {}, el('h2', {}, NAMES[agent]), el('p', { className: 'small soft' }, [agentInfo[agent]?.version && `Version ${agentInfo[agent].version}`, book.models[agent]?.length && plural(book.models[agent].length, 'model')].filter(Boolean).join(', ')), record(agent)), agentInfo[agent]?.hasAccounts && el('button', { type: 'button', className: 'button', onclick: () => add(agent) }, icon('plus'), 'Add account')), allowed(agent), el('div', { className: 'accounts' }, book.accounts.filter((a) => a.agent === agent).map(card)))));
+    books.replaceChildren(...AGENTS.map((agent) => el('section', { className: `book ${tone(agent)}` }, el('header', {}, mark(agent), el('div', {}, el('h2', {}, NAMES[agent]), el('p', { className: 'small soft' }, [agentInfo[agent]?.version && `Version ${agentInfo[agent].version}`, book.models[agent]?.length && plural(book.models[agent].length, 'model')].filter(Boolean).join(', ')), record(agent)), agentInfo[agent]?.hasAccounts && el('button', { type: 'button', className: 'button here-only', onclick: () => add(agent) }, icon('plus'), 'Add account')), allowed(agent), el('div', { className: 'accounts' }, book.accounts.filter((a) => a.agent === agent).map(card)))));
   };
   let stats = {};
   api('/api/stats').then((s) => { stats = s; shown = ''; draw(); }).catch(() => {});
@@ -797,63 +802,134 @@ function showAccounts() {
 const DOING = { read: 'Reading', search: 'Searching for', edit: 'Editing', command: 'Running' };
 const firstLine = (s) => String(s).split('\n').find((l) => l.trim()) ?? '';
 
+/**
+ * All columns change together, a few times a second at most: first everything is put in place, then the page is
+ * measured once, then every column scrolls. Measuring after each change is what makes a long task slow.
+ */
+const later = new Set();
+let drawing = false, lastDraw = 0, history = 0; // `history`: when the last old entry of a task came in
+/** While the past of a task is still pouring in, wait for the rest of it, but no longer than a second and a half. */
+const whenRead = (fn, since = performance.now()) => { const now = performance.now(); if (now - history < 80 && now - since < 1500) setTimeout(whenRead, 40, fn, since); else fn(); };
+function together(job) {
+  later.add(job);
+  if (drawing) return;
+  drawing = true;
+  setTimeout(whenRead, Math.max(0, lastDraw + 150 - performance.now()), () => requestAnimationFrame(() => {
+    drawing = false;
+    const jobs = [...later];
+    later.clear();
+    const follow = jobs.filter((j) => j.write()), high = follow.map((j) => j.list.scrollHeight);
+    follow.forEach((j, i) => { j.list.scrollTop = high[i]; });
+    follow.forEach((j) => j.done());
+    lastDraw = performance.now();
+  }));
+}
+
 function makeFeed(label) {
+  // Only the newest steps are on the page, and older ones are not even built before somebody asks for them:
+  // thousands of them would make every change slow. An entry is { node } or, not built yet, { make }.
+  const KEEP = 60, MORE = 150, older = [], pending = [];
   const list = el('ol', { className: 'feed', tabIndex: 0, 'aria-label': label });
-  const latest = el('button', { type: 'button', className: 'button latest', hidden: true, onclick: () => { list.scrollTop = list.scrollHeight; } }, icon('down'), 'Latest');
+  const latest = el('button', { type: 'button', className: 'button latest', hidden: true, onclick: () => { follow = true; settle(); } }, icon('down'), 'Latest');
   const node = el('div', { className: 'feed-wrap' }, list, latest);
   const running = new Map();
-  let follow = true, looks = null, owner;
-  list.addEventListener('scroll', () => { follow = list.scrollHeight - list.scrollTop - list.clientHeight < 60; latest.hidden = follow; });
-  const settle = () => { if (follow) list.scrollTop = list.scrollHeight; };
+  let follow = true, looks = null, owner, put = 0; // `put`: where this code scrolled to last
+  const nodeOf = (e) => (e.node ??= e.make());
+  const earlier = el('li', { className: 'earlier' }, el('button', { type: 'button', className: 'link small', onclick: () => {
+    const high = list.scrollHeight;
+    follow = false;
+    earlier.after(...older.splice(-MORE).map(nodeOf));
+    tellEarlier();
+    list.scrollTop += list.scrollHeight - high; // what was being read stays in place
+  } }));
+  const tellEarlier = () => { earlier.firstChild.textContent = `Show earlier steps (${older.length})`; if (!older.length) earlier.remove(); else if (!earlier.parentNode) list.prepend(earlier); };
+  list.addEventListener('scroll', () => {
+    if (follow && Math.abs(list.scrollTop - put) < 2) return; // this code did it
+    if (list.scrollHeight - list.scrollTop - list.clientHeight < 60) follow = true; else if (list.scrollTop < put - 8) follow = false;
+    if (!follow) put = 0;
+    latest.hidden = follow;
+  }, { passive: true });
+  const job = {
+    list,
+    write() {
+      const shown = follow ? [...list.children].filter((n) => n !== earlier) : [], extra = follow ? shown.length + pending.length - KEEP : 0;
+      if (extra > 20) {
+        const gone = shown.slice(0, extra);
+        for (const n of gone) n.remove();
+        older.push(...gone.map((n) => entries.get(n)), ...pending.splice(0, extra - gone.length));
+        tellEarlier();
+      }
+      if (pending.length) list.append(...pending.splice(0).map((e) => { const n = nodeOf(e); entries.set(n, e); return n; }));
+      if (follow) latest.hidden = true;
+      return follow;
+    },
+    done() { put = list.scrollTop; },
+  };
+  const settle = () => together(job);
+  const entries = new WeakMap(); // what is on the page -> its entry
   new ResizeObserver(settle).observe(list);
-  const add = (item) => { looks = null; list.append(item); settle(); };
+  /** `item` is an element, or a function that makes it. Returns what `swap` needs to replace it later. */
+  const push = (item) => { const e = typeof item === 'function' ? { make: item } : { node: item }; pending.push(e); settle(); return e; };
+  const add = (item) => { looks = null; return push(item); };
+  const swap = (e, item) => {
+    const old = e.node;
+    e.make = typeof item === 'function' ? item : () => item;
+    e.node = undefined;
+    if (old?.parentNode) { old.replaceWith(nodeOf(e)); entries.set(e.node, e); settle(); }
+  };
 
   const step = (cls, lead, title, tail, detail) => {
     const line = [lead, el('span', { className: 'clip' }, title), tail && el('span', { className: 'tail' }, tail)];
-    return el('li', {}, detail ? el('details', { className: `step ${cls}` }, el('summary', {}, line), detail) : el('div', { className: `step ${cls}` }, el('div', {}, line)));
+    // `detail` makes what is inside, which is often long, and most of it is never opened.
+    return el('li', {}, detail ? el('details', { className: `step ${cls}`, ontoggle: (ev) => { const d = ev.currentTarget; if (d.open && d.childElementCount === 1) d.append(detail()); } }, el('summary', {}, line)) : el('div', { className: `step ${cls}` }, el('div', {}, line)));
+  };
+  const lookedAt = (e) => el('li', {}, e.kind === 'read' ? e.text : ['Searched for ', el('code', {}, e.text)]);
+  const looksTitle = ({ who, all }) => {
+    const search = all.filter((e) => e.kind === 'search').length, read = all.length - search, [first] = all;
+    return who + (all.length === 1 ? (read ? `Read ${first.text}` : `Searched for ${first.text}`) : [read && `Read ${plural(read, 'file')}`, search && `${read ? 'searched' : 'Searched'} ${search === 1 ? 'once' : `${search} times`}`].filter(Boolean).join(', '));
   };
   const act = (e) => {
     const who = owner && e.agent && e.agent !== owner ? `${NAMES[e.agent]}: ` : '';
-    if (e.kind === 'say') { add(el('li', { className: 'say' }, who && el('strong', {}, who), rich(e.text))); return; }
+    if (e.kind === 'say') { add(() => el('li', { className: 'say' }, who && el('strong', {}, who), rich(e.text))); return; }
     if (e.kind === 'read' || e.kind === 'search') {
       // Looking around comes in bursts, so a burst is one line that opens.
       if (!looks || looks.who !== who) {
-        looks = { who, items: el('ul', { className: 'small' }), title: el('span', { className: 'clip' }), read: 0, search: 0 };
-        const l = looks;
-        const item = el('li', {}, el('details', { className: 'step' }, el('summary', {}, icon('search'), l.title), l.items));
-        list.append(item);
+        const l = looks = { who, all: [] };
+        push(() => { l.title = el('span', { className: 'clip' }, looksTitle(l)); l.items = el('ul', { className: 'small' }, l.all.map(lookedAt)); return el('li', {}, el('details', { className: 'step' }, el('summary', {}, icon('search'), l.title), l.items)); });
       }
-      looks[e.kind]++;
-      looks.items.append(el('li', {}, e.kind === 'read' ? e.text : ['Searched for ', el('code', {}, e.text)]));
-      const { read, search } = looks;
-      looks.title.textContent = who + (read + search === 1 ? (read ? `Read ${e.text}` : `Searched for ${e.text}`) : [read && `Read ${plural(read, 'file')}`, search && `${read ? 'searched' : 'Searched'} ${search === 1 ? 'once' : `${search} times`}`].filter(Boolean).join(', '));
-      settle();
+      looks.all.push(e);
+      if (looks.title) { looks.items.append(lookedAt(e)); looks.title.textContent = looksTitle(looks); }
       return;
     }
     let item;
     if (e.kind === 'edit') {
-      const rows = e.detail ? e.detail.split('\n') : [];
-      const f = { add: rows.filter((l) => l[0] === '+').length, del: rows.filter((l) => l[0] === '-').length };
-      item = step('', icon('edit'), [who, 'Edited ', el('code', {}, e.text)], rows.length ? counts(f) : null, rows.length ? el('pre', { className: 'code snippet', tabIndex: 0 }, rows.map((l) => el('div', { className: l[0] === '+' ? 'add' : l[0] === '-' ? 'del' : '' }, l || ' '))) : null);
+      item = () => {
+        const rows = e.detail ? e.detail.split('\n') : [];
+        const f = { add: rows.filter((l) => l[0] === '+').length, del: rows.filter((l) => l[0] === '-').length };
+        return step('', icon('edit'), [who, 'Edited ', el('code', {}, e.text)], rows.length ? counts(f) : null, rows.length ? () => el('pre', { className: 'code snippet', tabIndex: 0 }, rows.map((l) => el('div', { className: l[0] === '+' ? 'add' : l[0] === '-' ? 'del' : '' }, l || ' '))) : null);
+      };
     } else if (e.kind === 'command') {
-      const busy = e.state === 'running', failed = !busy && e.exit !== 0;
-      item = step(failed ? 'bad' : '', busy ? el('span', { className: 'spin' }) : icon('command'), [who, el('code', {}, firstLine(e.text))], busy ? 'Running' : failed ? 'Failed' : null,
-        busy && !e.text.includes('\n') ? null : el('pre', { className: 'wrap', tabIndex: 0 }, `${e.text}${e.detail ? `\n\n${e.detail}` : ''}`));
-    } else item = step('bad', icon('problem'), [who, firstLine(e.text)], null, el('pre', { className: 'wrap' }, e.text));
+      item = () => {
+        const busy = e.state === 'running', failed = !busy && e.exit !== 0;
+        return step(failed ? 'bad' : '', busy ? el('span', { className: 'spin' }) : icon('command'), [who, el('code', {}, firstLine(e.text))], busy ? 'Running' : failed ? 'Failed' : null,
+          busy && !e.text.includes('\n') ? null : () => el('pre', { className: 'wrap', tabIndex: 0 }, `${e.text}${e.detail ? `\n\n${e.detail}` : ''}`));
+      };
+    } else item = () => step('bad', icon('problem'), [who, firstLine(e.text)], null, () => el('pre', { className: 'wrap' }, e.text));
     const key = e.id && `${e.agent}${e.id}`;
-    if (key && running.has(key)) { running.get(key).replaceWith(item); settle(); } else add(item);
-    if (key) { if (e.state === 'done') running.delete(key); else running.set(key, item); }
+    let entry = key && running.get(key);
+    if (entry) swap(entry, item); else entry = add(item);
+    if (key) { if (e.state === 'done') running.delete(key); else running.set(key, entry); }
   };
-  return { node, list, add, act, setOwner: (a) => { owner = a; } };
+  return { node, list, add, act, swap, setOwner: (a) => { owner = a; } };
 }
 
 /* ---------- The score ---------- */
 const TICK = { read: 4, search: 4, say: 7, command: 10, edit: 13, problem: 13 };
 function makeScore(lanes, onCommit, now) {
   const ROW = 36, names = el('ul', { className: 'score-names small' }), sheet = svg('svg', { class: 'sheet', role: 'group', 'aria-label': 'Timeline of each part' });
-  const holder = el('div', {}, sheet);
+  const holder = el('div', { className: 'sheet-box' }, sheet);
   const node = el('section', { className: 'score', 'aria-label': 'Timeline' }, names, holder);
-  let waiting = false, end;
+  let waiting = false, end, tall = 0, drawnNames = '';
   const draw = () => {
     waiting = false;
     const width = holder.clientWidth;
@@ -862,10 +938,12 @@ function makeScore(lanes, onCommit, now) {
     const t0 = Math.min(...begun.map((l) => l.started), now()), t1 = Math.max(end ?? now(), t0 + 60000);
     const x = (t) => 8 + ((Math.min(t, t1) - t0) / (t1 - t0)) * (width - 24);
     const height = ROW * all.length + 20;
+    if (tall !== height) holder.style.height = `${tall = height}px`; // known beforehand, so nothing has to be measured
     sheet.setAttribute('height', height);
     sheet.setAttribute('viewBox', `0 0 ${width} ${height}`);
     const focused = document.activeElement?.dataset?.hash;
-    names.replaceChildren(...all.map((l) => el('li', { className: tone(l.agent), title: l.sub.title }, mark(l.agent), el('span', { className: 'clip' }, l.sub.title))));
+const called = all.map((l) => `${l.agent} ${l.sub.title}`).join('\n');
+    if (called !== drawnNames) { drawnNames = called; names.replaceChildren(...all.map((l) => el('li', { className: tone(l.agent), title: l.sub.title }, mark(l.agent), el('span', { className: 'clip' }, l.sub.title)))); }
     sheet.replaceChildren(...all.map((l, i) => {
       const y = ROW * i + ROW / 2, g = svg('g', { class: tone(l.agent) }, svg('line', { class: 'staff', x1: 0, x2: width, y1: y, y2: y }));
       if (l.started) {
@@ -883,7 +961,7 @@ function makeScore(lanes, onCommit, now) {
     }), svg('text', { x: 0, y: height - 4 }, 'Start'), svg('text', { x: width, y: height - 4, 'text-anchor': 'end' }, duration((end ?? now()) - t0)));
     if (focused) sheet.querySelector(`[data-hash="${focused}"]`)?.focus();
   };
-  const later = () => { if (!waiting) { waiting = true; setTimeout(draw, 60); } };
+  const later = () => { if (!waiting) { waiting = true; setTimeout(whenRead, 250, draw); } };
   new ResizeObserver(later).observe(holder);
   return { node, later, finish: (t) => { end = t; later(); } };
 }
@@ -896,7 +974,7 @@ function showRun(id) {
   const commentText = () => comments.list.map((c) => `- ${c.file}, ${c.side === 'old' ? 'a removed line' : `line ${c.line}`} (${c.code}): ${c.text}`).join('\n');
   const used = new Map(); // agent -> { ms, input, output } for this task
   let skew = 0; // time the task spent interrupted, left out of the timeline
-  const now = () => Date.now() - skew;
+  const now = () => Date.now() + ahead - skew;
 
   const title = el('h1', { className: 'clip' }, 'Opening');
   const status = el('p', { className: 'status small soft', role: 'status' });
@@ -928,7 +1006,7 @@ function showRun(id) {
     goOn.disabled = true;
     try { const models = await pickModels(); if (models) { await api(`/api/runs/${id}/continue`, { models }); route(); } } finally { goOn.disabled = false; }
   }) });
-  const tryIt = el('button', { className: 'button', type: 'button', hidden: true, onclick: attempt(async () => {
+  const tryIt = el('button', { className: 'button here-only', type: 'button', hidden: true, onclick: attempt(async () => {
     const key = `try ${run.root}`;
     const command = await dialog({ title: 'Try the result', text: 'This opens a new window and runs the command with your normal permissions. It runs code the agents wrote.', label: 'Command', max: 1000, value: localStorage.getItem(key) ?? planned?.run_command ?? '', action: 'Run it' });
     if (!command) return;
@@ -1086,7 +1164,7 @@ function showRun(id) {
     const parts = shown.subtasks.map(partOf);
     const rounds = editing ? [] : [...new Set(extra.map((s) => s.round))].map((n) => [el('h2', {}, `Round ${n}, from the supervisor`), el('ol', { className: 'parts' }, extra.filter((s) => s.round === n).map((s) => { names[s.id] = s.title; return partOf(s); }))]);
     const COMMANDS = [['setup_command', 'Setup'], ['check_command', 'Build check between parts'], ['test_command', 'Tests'], ['run_command', 'Start the project'], ['page_url', 'Page to take pictures of']].filter(([k]) => (/^(run|page)/.test(k) ? run.pictures !== false : run.findTests !== false));
-    const commands = editing && COMMANDS.length ? el('div', { className: 'commands' }, el('h2', {}, 'Commands'), el('p', { className: 'small soft' }, 'Run in the agents\u2019 copies with your normal permissions. They run code the agents wrote. The project is started only to take pictures, then ended. Empty a field to leave it out.'),
+    const commands = editing && COMMANDS.length && !state.outside ? el('div', { className: 'commands' }, el('h2', {}, 'Commands'), el('p', { className: 'small soft' }, 'Run in the agents\u2019 copies with your normal permissions. They run code the agents wrote. The project is started only to take pictures, then ended. Empty a field to leave it out.'),
       COMMANDS.map(([key, name]) => { const f = el('input', { type: 'text', id: key, value: draft[key] ?? '', placeholder: 'None', spellcheck: false, oninput: () => { draft[key] = f.value; } }); return el('div', { className: 'field' }, el('label', { htmlFor: key }, name), f); }))
       : COMMANDS.some(([key]) => shown[key]) && el('div', { className: 'commands' }, el('h2', {}, 'Commands'), COMMANDS.filter(([key]) => shown[key]).map(([key, name]) => el('p', { className: 'small wrap' }, `${name}: `, el('code', {}, shown[key]))));
     const later = shown.next_stages ?? [], all = planned.next_stages ?? [];
@@ -1319,8 +1397,9 @@ function showRun(id) {
     commit(e) {
       const lane = lanes.get(e.lane);
       lane.commits.push(e);
-      lane.feed.add(el('li', { className: tone(e.agent) }, el('button', { type: 'button', className: `commit ${live ? 'fresh' : ''}`, onclick: () => openCommit(id, e) }, el('i'), el('strong', {}, e.subject), e.body && el('span', { className: 'small wrap' }, rich(e.body)), el('span', { className: 'stat small soft' }, plural(e.files.length, 'file'), counts(sum(e.files))))));
-      const card = lane.feed.list.lastElementChild.firstElementChild;
+      const item = el('li', { className: tone(e.agent) }, el('button', { type: 'button', className: `commit ${live ? 'fresh' : ''}`, onclick: () => openCommit(id, e) }, el('i'), el('strong', {}, e.subject), e.body && el('span', { className: 'small wrap' }, rich(e.body)), el('span', { className: 'stat small soft' }, plural(e.files.length, 'file'), counts(sum(e.files)))));
+      lane.feed.add(item);
+      const card = item.firstElementChild;
       setTimeout(() => card.classList.remove('fresh'), 1500); // or it would flash again whenever this tab is shown
       if (lane.state === 'working') setNow(lane, `Committed: ${e.subject}`);
       drawMeta(lane);
@@ -1340,8 +1419,9 @@ function showRun(id) {
     check(e) {
       const lane = lanes.get(e.lane), say = (cls, lead, text) => el('details', { className: `step ${cls}` }, el('summary', {}, lead, el('span', { className: 'clip' }, text)), el('pre', { className: 'wrap', tabIndex: 0 }, `${e.command}${e.output ? `\n\n${e.output}` : ''}`));
       const item = el('li', {}, e.state === 'running' ? say('', el('span', { className: 'spin' }), e.test ? 'Running the tests' : 'Checking that everything still builds') : e.state === 'passed' ? say('', icon('check'), e.test ? 'Tests passed' : 'Everything still builds') : say('bad', icon('problem'), e.test ? 'Tests failed' : 'The build check failed'));
-      if (lane.checking) lane.checking.replaceWith(item); else lane.feed.add(item);
-      lane.checking = e.state === 'running' ? item : null;
+      const entry = lane.checking ?? lane.feed.add(item);
+      if (lane.checking) lane.feed.swap(entry, item);
+      lane.checking = e.state === 'running' ? entry : null;
     },
     review(e) {
       const lane = lanes.get(e.lane), by = NAMES[e.by];
@@ -1421,17 +1501,18 @@ function showRun(id) {
   drawStages();
 
   let ended = 0;
-  const source = new EventSource(`/api/runs/${id}/events`);
+  const source = eventsOf(id);
   source.onmessage = (m) => {
     const e = JSON.parse(m.data);
-    live = Date.now() - e.t < 5000;
+    live = Date.now() + ahead - e.t < 8000;
+    if (!live) history = performance.now();
     if (e.type === 'resume' && last) skew += e.t - (last + skew);
     e.at = e.t - skew;
     if (e.status !== 'interrupted') { last = e.at; ended = e.t; }
     draw[e.type]?.(e);
   };
   source.addEventListener('end', () => { 
-    const watched = stage === 'merged' && Date.now() - ended < 60000;
+    const watched = stage === 'merged' && Date.now() + ahead - ended < 60000;
     live = false;
     source.close();
     refresh().then(() => {
@@ -1445,7 +1526,7 @@ function showRun(id) {
     if (over) { source.close(); return; }
     lost ??= [...status.childNodes];
     status.className = 'status small bad';
-    status.textContent = source.readyState === EventSource.CLOSED ? 'This task could not be opened. It may have been deleted.' : 'Lost the connection. Trying again.';
+    status.textContent = source.readyState === 2 ? 'This task could not be opened. It may have been deleted.' : 'Lost the connection. Trying again.';
   };
   source.onopen = () => { if (lost) { if (!over) { status.replaceChildren(...lost); status.className = 'status small soft'; } lost = null; } };
   leave = () => { source.close(); clearInterval(tick); beside.close(); };
@@ -1463,6 +1544,78 @@ function popMenu(label, className, face, items) {
   return box;
 }
 
+/* ---------- Following a task ---------- */
+/** What happens in a task, as it happens. From outside, connections cannot stay open, so there it asks again and again. */
+function eventsOf(id) {
+  if (!state.outside) return new EventSource(`/api/runs/${id}/events`);
+  let after = 0, timer, onend, closed = false, asking = false;
+  const source = { readyState: 1, onmessage: null, onopen: null, onerror: null, addEventListener: (type, fn) => { if (type === 'end') onend = fn; }, close() { closed = true; clearTimeout(timer); document.removeEventListener('visibilitychange', wake); } };
+  const ask = async () => {
+    if (asking) return;
+    asking = true;
+    clearTimeout(timer);
+    let wait = 1500;
+    try {
+      const res = await fetch(`/api/runs/${id}/log?after=${after}`);
+      if (res.status === 401) { location.reload(); return; }
+      if (!res.ok) { source.readyState = 2; source.onerror?.(); return; }
+      const { events, more, ended, now } = await res.json();
+      if (closed) return;
+      ahead = now - Date.now();
+      source.onopen?.();
+      for (const e of events) { if (e.n <= after && e.status !== 'interrupted') continue; after = Math.max(after, e.n); source.onmessage?.({ data: JSON.stringify(e) }); if (closed) return; }
+      if (ended) { onend?.(); return; }
+      if (more) wait = 0;
+    } catch { if (closed) return; source.onerror?.(); wait = 4000; } finally { asking = false; }
+    if (!closed) timer = setTimeout(ask, document.hidden ? 15000 : wait);
+  };
+  const wake = () => { if (!document.hidden && !closed) ask(); };
+  document.addEventListener('visibilitychange', wake);
+  timer = setTimeout(ask, 0);
+  return source;
+}
+
+/* ---------- Phone ---------- */
+function showPhone() {
+  document.title = 'Phone, Orchestrator';
+  let gone = false, timer, shown = '';
+  const box = el('div', { className: 'phone' });
+  const act = (path) => attempt(async () => { try { draw(await api(`/api/remote/${path}`, {})); } finally { load(); } });
+  const button = (label, path, main) => el('button', { type: 'button', className: `button ${main ? 'main' : ''}`, onclick: act(path) }, label);
+  const draw = (r) => {
+    if (gone || JSON.stringify(r) === shown) return;
+    shown = JSON.stringify(r);
+    const text = (...t) => el('p', { className: 'wrap' }, t), INSTALL = 'winget install --id Cloudflare.cloudflared';
+    box.replaceChildren(...{
+      off: () => (r.installed ? [text('Orchestrator gets an address on the internet for as long as this is on. Only devices that scanned a code from this screen can use it.'), el('div', { className: 'row' }, button('Turn on', 'on', true))]
+        : [el('h2', {}, 'Install cloudflared first'), text('It is Cloudflare\u2019s free program for this. It needs no account. Run this once in a terminal, then come back:'), el('div', { className: 'row' }, el('code', { className: 'copy' }, INSTALL), el('button', { type: 'button', className: 'button', onclick: attempt(async () => { await navigator.clipboard.writeText(INSTALL); toast('Copied.', true); }) }, 'Copy'))]),
+      starting: () => [el('p', { className: 'row' }, el('span', { className: 'spin' }), 'Getting an address from Cloudflare. This takes a few seconds.'), el('div', { className: 'row' }, button('Cancel', 'off'))],
+      failed: () => [el('p', { className: 'bad wrap' }, r.problem), el('div', { className: 'row' }, button('Try again', 'on', true), button('Turn off', 'off'))],
+      on: () => [el('div', { className: 'phone-on' },
+        r.code ? el('div', { className: 'qr' }, qrPicture(r.code.rows)) : el('div', { className: 'qr none' }, button('Show a code', 'code', true)),
+        el('div', {}, el('h2', {}, r.code ? 'Scan this with your phone' : 'It is on'), text(r.code ? 'Open the camera of your phone, point it at the code, and tap the link. The code lets one device in, and works for five minutes.' : 'Show a code to let a device in.'),
+          el('p', { className: 'small soft wrap' }, `Address: ${r.address}. It is new each time you turn this on, so scan again then.`),
+          el('div', { className: 'row' }, r.code && button('New code', 'code'), r.code && el('button', { type: 'button', className: 'button', onclick: attempt(async () => { await navigator.clipboard.writeText(r.code.link); toast('Copied. Whoever opens this link first gets in, so send it only to yourself.', true); }) }, 'Copy link'), button('Turn off', 'off')))),
+      el('section', {}, el('h2', {}, 'Devices'), r.devices.length ? el('ul', { className: 'team-list' }, r.devices.map((d) => el('li', {}, icon('phone'), el('span', {}, el('strong', {}, d.name), el('span', { className: 'small soft block' }, `Let in ${ago(d.at)}, last seen ${ago(d.seen)}`)), el('button', { type: 'button', className: 'link', 'aria-label': `Remove ${d.name}`, onclick: act(`devices/${d.id}`) }, 'Remove')))) : el('p', { className: 'soft' }, 'No device is logged in.'))],
+    }[r.state]());
+  };
+  const load = async () => {
+    clearTimeout(timer);
+    try { draw(await api('/api/remote')); } catch { /* shown by whatever the user does next */ }
+    if (!gone) timer = setTimeout(load, 1500);
+  };
+  main.replaceChildren(el('div', { className: 'page' }, el('header', {}, el('div', {}, el('h1', {}, 'Phone'), el('p', { className: 'soft' }, 'Follow your tasks from anywhere, answer questions and start new ones.'))), box,
+    el('section', { className: 'know' }, el('h2', {}, 'Good to know'), el('ul', { className: 'bullets' }, [
+      'Your computer must stay on and awake, with Orchestrator open.',
+      'A logged-in device can start agents, and agents can change files and run commands here. Remove a device when you lose it, or turn this off.',
+      'From outside you cannot type commands, change permissions or settings, or open folders that never had a task.',
+      'Everything goes through Cloudflare, which could read it. Turn this off when you do not need it.',
+    ].map((t) => el('li', {}, t))))));
+  leave = () => { gone = true; clearTimeout(timer); };
+  load();
+}
+const qrPicture = (rows) => svg('svg', { viewBox: `-3 -3 ${rows.length + 6} ${rows.length + 6}`, role: 'img', 'aria-label': 'Code to scan', 'shape-rendering': 'crispEdges' }, svg('path', { d: rows.flatMap((r, y) => [...r].map((c, x) => (c === '1' ? `M${x} ${y}h1v1h-1z` : ''))).join('') }));
+
 /* ---------- Side chat ---------- */
 /** Questions about a task, beside it. The agents never see them. Returns { button, panel, open(text), close() }. */
 function sideChat(id, whoPlans) {
@@ -1478,7 +1631,11 @@ function sideChat(id, whoPlans) {
     send.disabled = true;
     try { ({ talk, busy } = await api(`/api/runs/${id}/side`, { text, agent: who.value })); words.value = ''; draw(true); wait(); } finally { send.disabled = false; }
   }) }, words, el('div', { className: 'row' }, who, send));
+  let drawn = '';
   const draw = (down) => {
+    const now = JSON.stringify([talk, busy]);
+    if (now === drawn) return; // it asks every second, and mostly nothing is new
+    drawn = now;
     const low = down || list.scrollHeight - list.scrollTop - list.clientHeight < 40;
     send.textContent = busy ? 'Stop' : 'Ask';
     list.replaceChildren(...(talk.length ? talk.map((t, i) => el('div', { className: 'side-one' }, el('p', { className: 'mine wrap' }, t.question),
@@ -1524,6 +1681,12 @@ document.getElementById('new-task').append(icon('plus'), 'New task');
 document.getElementById('skills-link').append(icon('skill'), 'Skills');
 document.getElementById('memory-link').append(icon('note'), 'Project notes');
 document.getElementById('schedule-link').append(icon('clock'), 'Scheduled');
+document.getElementById('phone-link').append(icon('phone'), 'Phone');
+const leaveButton = document.getElementById('leave');
+leaveButton.append(icon('out'));
+leaveButton.title = 'Log out';
+leaveButton.setAttribute('aria-label', 'Log out');
+leaveButton.addEventListener('click', attempt(async () => { await api('/logout', {}); location.reload(); }));
 
 const bell = document.getElementById('bell');
 const drawBell = () => {
@@ -1546,7 +1709,7 @@ function route() {
   leave();
   leave = () => {};
   const id = location.hash.match(/^#run\/([\w-]+)$/)?.[1];
-  if (id) showRun(id); else if (location.hash === '#accounts') showAccounts(); else if (location.hash === '#skills') showSkills(); else if (location.hash === '#memory') showMemory(); else if (location.hash === '#schedule') showSchedule(); else showForm();
+  if (id) { showRun(id); if (matchMedia('(max-width: 48rem)').matches) main.scrollIntoView(); } else if (location.hash === '#accounts') showAccounts(); else if (location.hash === '#skills') showSkills(); else if (location.hash === '#memory') showMemory(); else if (location.hash === '#schedule') showSchedule(); else if (location.hash === '#phone' && !state.outside) showPhone(); else showForm();
   drawSide();
 }
 addEventListener('hashchange', route);

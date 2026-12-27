@@ -14,6 +14,7 @@ import { PICTURE } from './pictures.mjs';
 import { editedPlan, nextStage, planProblems, taskOf } from './plan.mjs';
 import { listenAnywhere } from './proc.mjs';
 import { openQueue, openUploads } from './queue.mjs';
+import { mayAsk, openRemote, withoutPower } from './remote.mjs';
 import { nextTime, openSchedule } from './schedule.mjs';
 import { openSide } from './side.mjs';
 import { sandboxLogin, sandboxState } from './sandbox.mjs';
@@ -21,6 +22,7 @@ import { addStats, readStats, recordText } from './stats.mjs';
 import { listSkills, readSkill, removeSkill, saveSkill } from './skills.mjs';
 import { orchestrate, clean, undoMerge, nextStep, readRun, newRunId, isRunId, defaultHome } from './orchestrate.mjs';
 
+const samePath = (a, b) => { const p = (x) => { const r = path.resolve(String(x)); return process.platform === 'win32' ? r.toLowerCase() : r; }; return p(a) === p(b); };
 const WEB = path.join(import.meta.dirname, '..', 'web');
 const FILES = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/worker.js': ['worker.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/icon.svg': ['icon.svg', 'image/svg+xml'] };
 const ENDED = ['planned', 'declined', 'failed', 'conflict', 'kept', 'merged', 'stopped', 'interrupted', 'undone', 'reported'];
@@ -42,7 +44,7 @@ export async function checkAgents(defs, home = defaultHome()) {
 }
 
 /** The local web app. Listens only on this computer. */
-export function createApp({ home = defaultHome(), agents: getAgents = checkAgents, openSignIn = openWindow, openCommand = openTerminal, openConfig = openFile, gh = findGh(), userHome } = {}) {
+export function createApp({ home = defaultHome(), agents: getAgents = checkAgents, openSignIn = openWindow, openCommand = openTerminal, tunnel, openConfig = openFile, gh = findGh(), userHome } = {}) {
   let closing = false;
   const active = new Map(); // runId -> { root, stop, answers, listeners, control }
   const defs = () => readConfig(home).agents;
@@ -342,6 +344,14 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     };
   }
 
+  /** The same history as the live stream, in pieces, for connections that cannot stay open. */
+  function logSince(id, after) {
+    const live = active.has(id), all = history(id), next = all.filter((e) => e.n > after), events = next.slice(0, 400);
+    const more = next.length > events.length, s = !live && !more ? summary(id) : null;
+    if (s?.status === 'interrupted') events.push({ n: events.at(-1)?.n ?? after, t: s.created, type: 'status', status: 'interrupted' });
+    return { events, more, ended: Boolean(s), now: Date.now() };
+  }
+
   function stream(req, res, id) {
     const run = active.get(id);
     res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store' });
@@ -373,15 +383,20 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     return { text: r.stdout.slice(0, 400000), cut: r.stdout.length > 400000 };
   }
 
-  async function route(req, res, url) {
+  /** `session` is set for a device outside this computer, which may do less. */
+  async function route(req, res, url, session) {
     const [, api, area, id, action, more] = url.pathname.split('/');
     if (api !== 'api') return null;
+    if (session && !mayAsk(req.method, area, id, action)) throw new UserError('This can only be done at the computer.');
+    const mine = (folder) => { if (session && !listRuns().some((r) => samePath(r.root, folder))) throw new UserError('From outside, only projects that have had a task here can be used.'); return folder; };
+    const read = async (max) => { const b = await readBody(req, max); if (!session) return b; if (b.folder !== undefined) mine(String(b.folder)); return withoutPower(b); };
     if (req.method === 'GET') {
       if (area === 'state') {
         const a = known();
         if (a && Date.now() - lastLook > 15000 && defs().some((d) => !a[d.id]?.ok)) { lastLook = Date.now(); refreshAgents().catch((e) => console.error(e)); } // perhaps the user has fixed it since
         const runs = listRuns(), { problems } = readConfig(home);
         return {
+          outside: session ? true : undefined, now: Date.now(),
           agents: defs().map((d) => ({ id: d.id, name: d.name, color: d.color, canPlan: canPlan(d), hasAccounts: hasAccounts(d), level: levelOf(d), levels: levelsOf(d), choices: levelsOf(d, true), ok: Boolean(a?.[d.id]?.ok), version: a?.[d.id]?.version, problem: a ? a[d.id]?.problem : undefined, checking: !a })),
           queue: queue.list().map((q) => ({ id: q.id, task: q.task, root: q.root, problem: q.problem })),
           problems, runs, projects: [...new Set(runs.map((r) => r.root))].slice(0, 6),
@@ -392,15 +407,20 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
       if (area === 'schedule') return { tasks: schedule.list().map(({ options, files, ...s }) => ({ ...s, maxTokens: options.maxTokens, autoMerge: options.autoMerge && Boolean(options.test), supervise: options.supervise, question: options.question,
         // More than the standard permissions are a standing grant here, so they are always shown.
         wide: defs().filter((d) => !options.agents || options.agents.includes(d.id)).flatMap((d) => { const l = levelOf(d, options.permissions?.[d.id]); return ['commands', 'full'].includes(l) ? [`${d.name}: ${levelsOf(d).find((x) => x.id === l)?.name ?? l}`] : []; }) })) };
-      if (area === 'issues') return { issues: await openIssues((await inspectFolder(url.searchParams.get('folder') || '.')).root, gh) };
+      if (area === 'issues') return { issues: await openIssues((await inspectFolder(mine(url.searchParams.get('folder') || '.'))).root, gh) };
       if (area === 'config') {
         const have = new Set(defs().map((d) => d.id));
         return { file: readConfig(home).file, presets: Object.entries(PRESETS).filter(([x]) => !have.has(x)).map(([x, p]) => ({ id: x, name: p.name, found: locate({ ...p, id: x }).length > 0, key: p.key?.match(/\w+/)?.[0], through: p.engine === 'claude' ? 'Claude' : undefined })) };
       }
-      if (area === 'accounts') return accountsView(url.searchParams.has('refresh') ? 0 : 60000);
+      if (area === 'accounts') {
+        const v = accountsView(url.searchParams.has('refresh') ? 0 : 60000);
+        return session ? { ...v, accounts: v.accounts.map((a) => ({ ...a, status: a.status && { ...a.status, email: undefined } })) } : v;
+      }
       if (area === 'folders') return listFolders(url.searchParams.get('path'));
-      if (area === 'inspect') { const f = await inspectFolder(url.searchParams.get('path') || '.'); return { ...f, changes: f.changes.slice(0, 20), count: f.changes.length }; }
+      if (area === 'inspect') { const f = await inspectFolder(mine(url.searchParams.get('path') || '.')); return { ...f, changes: f.changes.slice(0, 20), count: f.changes.length }; }
       if (area === 'runs' && isRunId(id ?? '') && action === 'events') { readRun(id, home); stream(req, res, id); return undefined; }
+      if (area === 'remote') return remote.view();
+      if (area === 'runs' && isRunId(id ?? '') && action === 'log') return logSince(id, Number(url.searchParams.get('after')) || 0);
       if (area === 'runs' && isRunId(id ?? '') && action === 'pictures') {
         if (!PICTURE.test(more ?? '')) return null;
         const file = path.join(runsDir, id, 'pictures', more);
@@ -413,17 +433,21 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
       if (area === 'runs' && isRunId(id ?? '') && action === 'github') return githubState(readRun(id, home).root, gh);
       if (area === 'skills' && id) return readSkill(home, id);
       if (area === 'skills') {
-        const root = url.searchParams.get('folder') || undefined;
+        const root = url.searchParams.get('folder') ? mine(url.searchParams.get('folder')) : undefined;
         return { skills: listSkills({ home, root, userHome, agents: defs() }).map(({ dir: _, ...k }) => k) };
       }
       if (area === 'runs' && isRunId(id ?? '') && action === 'diff') return diff(id, url.searchParams);
     }
     if (req.method === 'POST' && area === 'files') {
-      const body = await readBody(req, 28 * 1024 * 1024); // 20 MB, written as text
+      const body = await read(28 * 1024 * 1024); // 20 MB, written as text
       return uploads.add(body.name, body.data);
     }
+    if (req.method === 'POST' && area === 'remote') {
+      if (id === 'on') await remote.start(); else if (id === 'off') await remote.stop(); else if (id === 'code') remote.newCode(); else if (id === 'devices' && action) remote.drop(action); else return null;
+      return remote.view();
+    }
     if (req.method === 'POST' && area === 'memory') {
-      const body = await readBody(req);
+      const body = await read();
       if (action === 'remove') { memory.remove(id); return {}; }
       if (id) { memory.change(id, body.text); return {}; }
       const { root } = await inspectFolder(String(body.folder ?? '').trim() || '.');
@@ -431,7 +455,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
       return {};
     }
     if (req.method === 'POST' && area === 'schedule') {
-      const body = await readBody(req);
+      const body = await read();
       if (!id) return { id: (await addSchedule(body)).id };
       if (action === 'remove') { schedule.remove(id); return {}; }
       if (action === 'pause') { schedule.change(id, (s) => { s.paused = body.paused === true; s.next = nextTime(s); }); return {}; }
@@ -452,14 +476,14 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
       return startQueued({ ...queue.take(id), problem: undefined });
     }
     if (req.method === 'POST' && area === 'config') {
-      const body = await readBody(req);
+      const body = await read();
       if (id === 'open') { openConfig(readConfig(home).file); return {}; }
       if (id === 'permissions') { setPermissions(home, String(body.id), body.level); return {}; }
       if (id === 'add') { addPreset(home, String(body.id)); return {}; }
       return null;
     }
     if (req.method === 'POST' && area === 'accounts') {
-      const body = await readBody(req);
+      const body = await read();
       if (!id) return accounts.add(body.agent, body.name);
       const account = accounts.get(id);
       const def = defOf(account.agent), a = (known() ?? await refreshAgents())[def.id], { command } = a;
@@ -481,12 +505,12 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
       return null;
     }
     if (req.method === 'POST' && area === 'skills') {
-      if (!id) return saveSkill(home, await readBody(req));
+      if (!id) return saveSkill(home, await read());
       if (action === 'remove') { removeSkill(home, id); return {}; }
       return null;
     }
     if (req.method === 'POST' && area === 'runs') {
-      const body = await readBody(req);
+      const body = await read();
       if (!id) return start(body);
       if (!isRunId(id)) return null;
       const run = active.get(id);
@@ -530,6 +554,28 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     return null;
   }
 
+  const answerWith = (res, code, data) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(data)); };
+  const sendFile = (res, file) => { res.writeHead(200, { 'Content-Type': `${file[1]}; charset=utf-8`, 'Cache-Control': 'no-cache' }); res.end(fs.readFileSync(path.join(WEB, file[0]))); };
+  const fail = (res, e) => {
+    if (!(e instanceof UserError)) console.error(e);
+    if (!res.headersSent) answerWith(res, e instanceof UserError ? 400 : 500, { error: e.message }); else res.end();
+  };
+  async function respond(req, res, url, session) {
+    const data = await route(req, res, url, session);
+    if (data === null) answerWith(res, 404, { error: 'Not found.' }); else if (data !== undefined) answerWith(res, 200, data);
+  }
+  const LOGIN = { '/': ['login.html', 'text/html'], '/login.js': ['login.js', 'text/javascript'], '/style.css': FILES['/style.css'], '/icon.svg': FILES['/icon.svg'] };
+  const remote = openRemote({
+    tunnel,
+    loginFiles: (p) => { const f = Object.hasOwn(LOGIN, p) && LOGIN[p]; return f && { type: f[1], body: fs.readFileSync(path.join(WEB, f[0])) }; },
+    async handle(req, res, url, session) {
+      try {
+        const file = req.method === 'GET' && Object.hasOwn(FILES, url.pathname) && FILES[url.pathname];
+        if (file) sendFile(res, file); else await respond(req, res, url, session);
+      } catch (e) { fail(res, e); }
+    },
+  });
+
   const server = http.createServer(async (req, res) => {
     const port = server.address()?.port;
     const hosts = [`127.0.0.1:${port}`, `localhost:${port}`];
@@ -545,20 +591,11 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     try {
       const url = new URL(req.url, 'http://localhost');
       const file = req.method === 'GET' && Object.hasOwn(FILES, url.pathname) && FILES[url.pathname];
-      if (file) {
-        res.writeHead(200, { 'Content-Type': `${file[1]}; charset=utf-8`, 'Cache-Control': 'no-cache' });
-        return res.end(fs.readFileSync(path.join(WEB, file[0])));
-      }
-      const data = await route(req, res, url);
-      if (data === null) reply(404, { error: 'Not found.' });
-      else if (data !== undefined) reply(200, data);
-    } catch (e) {
-      if (!(e instanceof UserError)) console.error(e);
-      if (!res.headersSent) reply(e instanceof UserError ? 400 : 500, { error: e.message });
-      else res.end();
-    }
+      if (file) return sendFile(res, file);
+      await respond(req, res, url);
+    } catch (e) { fail(res, e); }
   });
-  return { server, active, close: () => { closing = true; clearInterval(clock); side.stopAll(); } };
+  return { server, active, close: () => { closing = true; clearInterval(clock); side.stopAll(); return remote.stop(); } };
 }
 
 async function readBody(req, max = 200000) {

@@ -192,6 +192,20 @@ The supervisor only reads. It runs no commands except the ones you accepted in t
 
 When the plan names a page, Orchestrator starts the finished project with the command you accepted, opens the page in your Chrome or Edge without showing it, takes two pictures, and ends everything it started. An agent looks at them for broken design, and problems are repaired like failed tests. If another program already uses the page's port, no pictures are taken, because they could show the wrong page. The same goes for projects that start in Docker, because their containers would keep running. Turn this off with **Take pictures of web pages** in **Options**.
 
+### On your phone
+
+**Phone** in the side bar lets you follow tasks, answer questions, merge and start new tasks from anywhere.
+
+1. Install Cloudflare's free tunnel program once. It needs no account: `winget install --id Cloudflare.cloudflared`, or see [their downloads](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/) for other systems.
+2. Open **Phone** and choose **Turn on**, then **Show a code**.
+3. Scan the code with your phone's camera.
+
+It is off until you turn it on, and off again when Orchestrator closes. Each time, the address is new and every device has to scan again. A code lets one device in, once, and works for five minutes. You can remove devices one by one.
+
+What comes from outside goes through a separate door with its own login. A device can do less than the page on your computer: it cannot type commands, change permissions, settings or accounts, open programs, or use folders that never had a task. But it can start agents, and those can change files and run commands on your computer, with the permissions you set there. So remove a device you lose.
+
+Your computer must stay on and awake. Cloudflare passes the traffic on and could read it, and gives no guarantee that its free tunnel always works.
+
 ### Project notes
 
 Each project has a short list of notes that every agent reads: what a supervisor had to send back and is worth knowing later, comments you ticked with **Remember this**, and notes you write yourself. See, change and delete them under **Project notes**. They are kept in `~/.orchestrator/memory.json`, not in your project.
@@ -263,7 +277,7 @@ With **Use all my skills where they fit**, the planner picks from all of them fo
 - **Other programs** (Kimi, OpenCode, Gemini, Qwen Code and ones you add) run without questions and with your normal permissions. They are started in their own copy of the project, but nothing except their own rules keeps them inside it, unless you run them [in a container](#run-agents-in-a-container).
 - **Try it** and the setup, build and test commands also run with your normal permissions, and they run code the agents just wrote. Commands the planner found are shown in the plan and never run before you accept it. Empty them there, or turn off **Find the project’s tests and build check**, if you want to read the changes first.
 - Your git hooks do not run on the commits or merges made here.
-- The app listens only on this computer and refuses requests from other websites.
+- The app listens only on this computer and refuses requests from other websites. Only [Phone](#on-your-phone) opens a way in from outside, when you turn it on.
 - Every task counts towards your agents' usage limits or costs.
 
 ## Use it in the terminal
@@ -290,6 +304,7 @@ node bin/orchestrate.mjs "your task" --agents claude,kimi --review --fix --test 
 | `src/sandbox.mjs`, `docker/` | Agents in containers |
 | `src/queue.mjs`, `src/stats.mjs` | Waiting tasks and attached files, and what each agent achieved |
 | `src/side.mjs` | The side chat |
+| `src/remote.mjs`, `src/qr.mjs` | The way in for your phone |
 | `src/pictures.mjs` | Pictures of the finished page |
 | `src/memory.mjs`, `src/schedule.mjs` | Project notes and scheduled tasks |
 | `src/skills.mjs`, `src/github.mjs`, `src/git.mjs` | Skills, GitHub, git |

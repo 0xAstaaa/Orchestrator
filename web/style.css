@@ -165,12 +165,15 @@ main { min-width: 0; min-height: 0; margin: 0.5rem 0.5rem 0.5rem 0; border-radiu
 .stages li[data-s=now] .pip { background: currentColor; }
 .views { min-height: 0; }
 .view { height: 100%; min-height: 0; overflow: auto; }
-.view.agents { display: grid; grid-template-rows: auto minmax(0, 1fr); overflow: hidden; }
+/* Flex, not grid: a grid measures every column again for each small change in one of them. */
+.view.agents { display: flex; flex-direction: column; overflow: hidden; }
 
 /* The score: one line per part, ticks for actions, notes for commits */
-.score { display: grid; grid-template-columns: 15rem minmax(0, 1fr); padding: 0.75rem 1.25rem 0.5rem; border-bottom: 1px solid var(--line); }
+/* Never more than about a third, so the columns keep their room when a task has many parts. */
+.score { flex: none; max-height: 36%; overflow: hidden auto; contain: layout style; display: grid; grid-template-columns: 15rem minmax(0, 1fr); padding: 0.75rem 1.25rem 0.5rem; border-bottom: 1px solid var(--line); }
 .score-names li { height: 2.25rem; display: flex; align-items: center; gap: 0.625rem; padding-right: 1.25rem; }
 .score-names .mark { width: 1.375rem; height: 1.375rem; font-size: 0.625rem; }
+.sheet-box { contain: strict; min-width: 0; }
 .score svg.sheet { display: block; width: 100%; overflow: visible; }
 .sheet .staff { stroke: var(--line); stroke-width: 1; }
 .sheet .span { stroke: var(--agent); stroke-width: 18; stroke-linecap: round; stroke-opacity: 0.22; }
@@ -178,15 +181,15 @@ main { min-width: 0; min-height: 0; margin: 0.5rem 0.5rem 0.5rem 0; border-radiu
 .sheet .note { fill: var(--agent); stroke: var(--panel); stroke-width: 2; cursor: pointer; transition: r 0.12s; }
 .sheet .note:hover, .sheet .note:focus-visible { r: 9px; outline: none; }
 .sheet .note:focus-visible { stroke: var(--ink); }
-.sheet .head { fill: var(--agent); animation: beat 1.6s ease-in-out infinite; }
+.sheet .head { fill: var(--agent); } /* still: an animation inside the drawing would redraw the page all the time */
 @keyframes beat { 50% { opacity: 0.25; } }
 .sheet text { fill: var(--soft); font: 0.75rem var(--text); }
 
 /* Agent panels */
-.lanes { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(22rem, 1fr); min-height: 0; overflow-x: auto; }
-.lane { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); min-height: 0; min-width: 0; position: relative; }
+.lanes { flex: 1 1 0; display: flex; min-height: 0; overflow-x: auto; }
+.lane { flex: 1 0 22rem; display: flex; flex-direction: column; min-width: 0; position: relative; contain: strict; content-visibility: auto; }
 .lane + .lane { border-left: 1px solid var(--line); }
-.lane-head { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.5rem; padding: 0.875rem 1.25rem; border-bottom: 1px solid var(--line); }
+.lane-head { contain: layout style; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.5rem; padding: 0.875rem 1.25rem; border-bottom: 1px solid var(--line); }
 .lane-title { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0.75rem; align-items: center; }
 .lane-title .mark { width: 2.25rem; height: 2.25rem; font-size: 0.875rem; border-radius: var(--r-small); }
 .now { display: flex; gap: 0.5rem; align-items: center; min-height: 1.5rem; }
@@ -196,8 +199,10 @@ main { min-width: 0; min-height: 0; margin: 0.5rem 0.5rem 0.5rem 0; border-radiu
 .meta .icon { width: 0.9375rem; height: 0.9375rem; }
 .meta span { display: inline-flex; gap: 0.375rem; align-items: center; }
 .meta .branch { min-width: 0; flex: 1 1 3rem; }
-.feed-wrap { position: relative; min-width: 0; min-height: 0; }
-.feed { height: 100%; overflow: hidden auto; padding: 0.75rem 1.25rem 2rem; overscroll-behavior: contain; }
+.feed-wrap { flex: 1 1 0; position: relative; min-width: 0; min-height: 0; }
+/* Fenced off: a new step in one column must not make the browser measure the others again. */
+.feed { position: absolute; inset: 0; contain: strict; overflow: hidden auto; padding: 0.75rem 1.25rem 2rem; overscroll-behavior: contain; }
+.earlier { padding: 0.25rem 0 0.5rem; text-align: center; }
 .feed > li + li { margin-top: 0.125rem; }
 .latest { position: absolute; left: 50%; bottom: 0.75rem; translate: -50% 0; border-radius: 2rem; box-shadow: 0 0.25rem 1rem rgb(0 0 0 / 0.25); }
 .say { padding: 0.625rem 0; overflow-wrap: anywhere; white-space: pre-wrap; max-width: 70ch; }
@@ -241,7 +246,7 @@ summary { cursor: pointer; }
 .part details > div, .plan details > .wrap { padding-top: 0.5rem; }
 .thinking { max-width: 48rem; padding: 1.75rem 1.25rem; }
 .thinking header { display: flex; gap: 0.75rem; align-items: center; margin-bottom: 0.75rem; }
-.thinking .feed { height: auto; padding: 0; overflow: visible; }
+.thinking .feed, .plan .feed, .answer .feed { position: static; contain: none; padding: 0; overflow: visible; }
 
 /* Result and changes */
 .result { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; }
@@ -404,6 +409,20 @@ dialog.drawer[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); an
 .from-issue[hidden] { display: none; }
 .from-issue .icon-button { margin-left: auto; flex: none; }
 
+/* Phone, and what is different from outside */
+.outside .here-only, body:not(.outside) .outside-only { display: none !important; }
+.phone { display: grid; gap: 1.25rem; max-width: 52rem; }
+.phone-on { display: grid; grid-template-columns: 15rem minmax(0, 1fr); gap: 2rem; align-items: start; }
+.phone-on > div:last-child { display: grid; gap: 0.75rem; }
+.qr { aspect-ratio: 1; border-radius: var(--r); background: #fff; overflow: hidden; }
+.qr svg { display: block; width: 100%; height: 100%; fill: #000; }
+.qr.none { display: grid; place-items: center; background: var(--raised); }
+.phone .team-list { padding: 0; margin-top: 0.5rem; gap: 0; }
+.copy { padding: 0.625rem 0.75rem; border: 1px solid var(--line); border-radius: var(--r-small); overflow-wrap: anywhere; }
+.know { display: grid; gap: 0.625rem; max-width: 70ch; }
+.login { display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; }
+.login main { display: grid; gap: 1rem; justify-items: center; max-width: 24rem; margin: 1rem; padding: 2.5rem 2rem; text-align: center; }
+
 /* A supervised team */
 .lane.leads { background: var(--bg); }
 .checks { display: grid; gap: inherit; }
@@ -494,7 +513,6 @@ textarea.skill-text { min-height: 18rem; }
 .wish { display: flex; gap: 0.5rem; align-items: end; margin-top: 0.75rem; }
 .wish .field { flex: 1; }
 .thinking.again { padding-bottom: 0; }
-.lane { grid-template-rows: auto minmax(0, 1fr) auto; }
 .lane-say { display: flex; gap: 0.25rem; align-items: center; padding: 0.625rem 0.75rem 0.75rem 1.25rem; border-top: 1px solid var(--line); }
 .mine { width: fit-content; max-width: 85%; margin: 0.625rem 0 0.625rem auto !important; padding: 0.5rem 0.875rem; border-radius: var(--r); background: var(--raised); border: 1px solid var(--line); }
 .follow { display: flex; gap: 0.5rem; align-items: end; margin: 0.75rem; }
@@ -508,7 +526,7 @@ textarea.skill-text { min-height: 18rem; }
   body { display: block; height: auto; overflow: auto; }
   .side { padding: 0.75rem; }
   .side nav { max-height: 9.25rem; }
-  .side-links { display: flex; justify-content: space-between; }
+  .side-links { display: flex; flex-wrap: wrap; justify-content: space-between; }
   .side-link { min-height: 2.75rem; padding: 0 0.625rem; }
   .usage { grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr)); padding: 0.5rem 0.625rem; }
   .usage-top strong, .usage .meter { display: none; }
@@ -520,6 +538,8 @@ textarea.skill-text { min-height: 18rem; }
   .box-bar .go { width: 100%; }
   .box-bar .go .main { flex: 1; }
   .modes { display: grid; grid-template-columns: 1fr 1fr; }
+  .phone-on { grid-template-columns: minmax(0, 1fr); }
+  .login { min-height: 100dvh; }
   .choices { grid-template-columns: minmax(0, 1fr); }
   .compose-head .chip { font-size: 1.25rem; }
   .agent-picks { grid-template-columns: minmax(0, 1fr); }
@@ -535,9 +555,10 @@ textarea.skill-text { min-height: 18rem; }
   .run-head { grid-template-columns: minmax(0, 1fr); }
   .run-head .actions { grid-row: auto; grid-column: 1; }
   .view, .view.agents { overflow: visible; }
-  .lanes { grid-auto-flow: row; grid-auto-columns: minmax(0, 1fr); overflow: visible; }
+  .lanes { display: block; overflow: visible; }
+  .lane { contain: none; content-visibility: visible; }
   .lane + .lane { border-left: 0; }
-  .feed-wrap { height: 60vh; }
+  .feed-wrap { height: 60vh; flex: none; }
   .changes { grid-template-columns: minmax(0, 1fr); height: auto; }
   .changes nav { max-height: 12rem; border-right: 0; border-bottom: 1px solid var(--line); }
   .sheet-code { max-height: 70vh; }
@@ -547,7 +568,9 @@ textarea.skill-text { min-height: 18rem; }
   .allowed { grid-template-columns: minmax(0, 1fr); }
   .part-tools .button { padding-inline: 0.5rem; }
   .plan > div:last-child { order: 0; }
-  .follow { padding: 0.5rem; border-radius: var(--r); background: var(--panel); }
+  .follow { flex-wrap: wrap; padding: 0.5rem; border-radius: var(--r); background: var(--panel); }
+  .follow-words { flex: 1 0 100%; order: -1; }
+  .follow .button { flex: 1; }
   .wish { flex-wrap: wrap; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important; } }
