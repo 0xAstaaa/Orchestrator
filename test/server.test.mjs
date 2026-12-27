@@ -152,11 +152,15 @@ describe('server', { concurrency: 3 }, () => {
     assert.match(next.task, /^Stage 2: More/);
     const [run] = await a.watch(next.id, (e) => e.type === 'run');
     assert.deepEqual([run.stage, run.maxTokens], [{ n: 2 }, 5000000]);
-    assert.equal((await a.post(`/api/runs/${id}/undo`)).code, 400); // the project is busy
-    await a.post(`/api/runs/${next.id}/stop`);
+    await a.watch(next.id, isAsk('plan'));
+    assert.match((await a.post(`/api/runs/${id}/undo`)).error, /already running/);
+    await answer(next.id, 'plan');
+    await answer(next.id, 'merge');
     await a.watch(next.id, () => false);
+    assert.ok(a.x.has('a.txt') && a.x.has('z.txt'));
     assert.equal((await a.post(`/api/runs/${id}/undo`)).code, 200);
-    assert.ok(!a.x.has('a.txt'));
+    assert.ok(!a.x.has('a.txt') && a.x.has('z.txt')); // the later stage stays
+    assert.equal((await a.get('/api/state')).runs.length, 2); // and nothing came after the last stage
     const old = (await a.get('/api/state')).runs.find((r) => r.id === id);
     assert.deepEqual([old.status, old.next], ['undone', null]);
   });

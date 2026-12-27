@@ -49,7 +49,8 @@ function commit(subject, description) {
 }
 if (process.env.FAKE_READS && /^(You plan work|Review another)/.test(prompt)) fs.appendFileSync(process.env.FAKE_READS, `${args.join(' ')}\n`);
 if (prompt.startsWith('You plan work')) {
-  const plans = JSON.parse(prompt.slice(prompt.indexOf('The task:\n') + 10));
+  const asked = prompt.slice(prompt.indexOf('The task:\n') + 10);
+  const plans = JSON.parse(/^Stage \d+: /.test(asked) ? asked.split('\n\n')[1] : asked); // a stage has its plan as its goal
   if (process.env.FAKE_PROMPTS) fs.appendFileSync(process.env.FAKE_PROMPTS, `${prompt}\n=====\n`);
   reply('', /previous plan was rejected|wants this changed/.test(prompt) ? plans.at(-1) : plans[0]);
 } else if (prompt.startsWith('Review another')) {
