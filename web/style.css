@@ -56,8 +56,8 @@ main:focus { outline: none; }
 .icon-button:hover { background: var(--raised); color: var(--ink); }
 .link { background: none; border: 0; padding: 0.25rem 0; text-decoration: underline; text-decoration-color: var(--edge); text-underline-offset: 0.2em; cursor: pointer; transition: text-decoration-color 0.15s; }
 .link:hover { text-decoration-color: currentColor; }
-input[type=text], input[type=time], select { width: 100%; min-height: var(--tall); padding: 0.375rem 0.75rem; border: 1px solid var(--line); border-radius: var(--r-small); background: var(--panel); transition: border-color 0.14s; }
-input[type=text]:hover, input[type=time]:hover, select:hover, textarea:hover { border-color: var(--edge); }
+input[type=text], input[type=password], input[type=time], select { width: 100%; min-height: var(--tall); padding: 0.375rem 0.75rem; border: 1px solid var(--line); border-radius: var(--r-small); background: var(--panel); transition: border-color 0.14s; }
+input[type=text]:hover, input[type=password]:hover, input[type=time]:hover, select:hover, textarea:hover { border-color: var(--edge); }
 .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* Which agent: one tile, the same everywhere */
@@ -91,6 +91,7 @@ input[type=text]:hover, input[type=time]:hover, select:hover, textarea:hover { b
 .usage-top strong { display: flex; }
 .usage-top .soft { grid-column: 2; grid-row: 1; justify-self: end; }
 .usage-top strong { grid-column: 2; grid-row: 1; }
+.mark.logo svg { width: 62%; height: 62%; fill: currentColor; }
 .usage-top .mark { grid-row: 1 / 3; }
 .usage .meter { grid-column: 2; margin: 0; }
 .meter { height: 0.25rem; margin-top: 0.25rem; border-radius: 1rem; background: var(--line); overflow: hidden; }
@@ -229,6 +230,7 @@ main { min-width: 0; min-height: 0; margin: 0.5rem 0.5rem 0.5rem 0; border-radiu
 
 .bullets { list-style: disc; padding-left: 1.125rem; display: grid; gap: 0.375rem; }
 .bullets li { overflow-wrap: anywhere; }
+.bullets.steps { list-style: decimal; padding-left: 1.375rem; margin-top: 0.5rem; }
 
 /* Plan */
 .plan { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); gap: 3rem; padding: 1.75rem 1.25rem 2.5rem; max-width: 84rem; }
@@ -284,6 +286,15 @@ summary { cursor: pointer; }
 .ask .button:hover { background: color-mix(in srgb, var(--bg) 14%, transparent); }
 .ask .button.main { background: var(--bg); color: var(--ink); }
 .ask :focus-visible { outline-color: var(--bg); }
+.spent { flex: none; display: flex; flex-wrap: wrap; gap: 0.375rem 1.5rem; align-items: center; padding: 0.625rem 1.25rem; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.spent[hidden] { display: none; }
+.spent-all { display: flex; gap: 0.5rem; align-items: baseline; }
+.spent-all strong { font-size: 1.125rem; }
+.spent ul { display: flex; flex-wrap: wrap; gap: 0.375rem 1.125rem; }
+.spent li { display: flex; gap: 0.5rem; align-items: center; }
+.spent .mark { width: 1.375rem; height: 1.375rem; font-size: 0.625rem; }
+.spent > p:last-child { margin-left: auto; }
+@media (max-width: 48rem) { .spent > p:last-child { margin-left: 0; } }
 .forecast ul { display: grid; gap: 0.625rem; }
 .forecast li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.75rem; align-items: start; }
 .forecast p { margin-top: 0.625rem; }

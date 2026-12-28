@@ -44,6 +44,11 @@ async function app(t) {
 const isAsk = (kind) => (e) => e.type === 'ask' && e.kind === kind;
 
 describe('server', { concurrency: 3 }, () => {
+  it('sends every file the page needs', async (t) => {
+    const a = await app(t);
+    for (const [p, type] of [['/', 'text/html'], ['/app.js', 'text/javascript'], ['/logos.js', 'text/javascript'], ['/worker.js', 'text/javascript'], ['/style.css', 'text/css']]) { const r = await fetch(a.url + p); assert.deepEqual([r.status, r.headers.get('content-type').split(';')[0]], [200, type], p); }
+    for (const [, file] of (await (await fetch(`${a.url}/app.js`)).text()).matchAll(/^import .* from '\.(\/[^']+)'/gm)) assert.equal((await fetch(a.url + file)).status, 200, file);
+  });
   it('goes on with other permissions, when the user chose them', async (t) => {
     const a = await app(t), { id } = await a.start(plan(sub('a', 'claude', ['.'], 'ARGS a.txt')), { permissions: { claude: 'safe' }, security: false });
     await a.watch(id, isAsk('plan'));

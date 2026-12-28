@@ -5,6 +5,7 @@ import path from 'node:path';
 import { loginStatus } from './agents.mjs';
 import { PRESETS, addPreset, canPlan, readConfig, setPermissions } from './config.mjs';
 import { openAccounts, checkAccount, hasAccounts, openWindow, openTerminal, openFile, EFFORT, MODEL_NAME } from './accounts.mjs';
+import { openDiscord } from './discord.mjs';
 import { findAgent, locate } from './find.mjs';
 import { UserError, inspectFolder, tryGit } from './git.mjs';
 import { githubChecks, findGh, githubState, openIssues, openPullRequest, pushProject } from './github.mjs';
@@ -26,7 +27,7 @@ import { orchestrate, clean, undoMerge, nextStep, readRun, newRunId, isRunId, de
 
 const samePath = (a, b) => { const p = (x) => { const r = path.resolve(String(x)); return process.platform === 'win32' ? r.toLowerCase() : r; }; return p(a) === p(b); };
 const WEB = path.join(import.meta.dirname, '..', 'web');
-const FILES = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/worker.js': ['worker.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/icon.svg': ['icon.svg', 'image/svg+xml'] };
+const FILES = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/worker.js': ['worker.js', 'text/javascript'], '/logos.js': ['logos.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/icon.svg': ['icon.svg', 'image/svg+xml'] };
 const ENDED = ['planned', 'declined', 'failed', 'conflict', 'kept', 'merged', 'stopped', 'interrupted', 'undone', 'reported'];
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
@@ -46,7 +47,7 @@ export async function checkAgents(defs, home = defaultHome()) {
 }
 
 /** The local web app. Listens only on this computer. */
-export function createApp({ home = defaultHome(), agents: getAgents = checkAgents, openSignIn = openWindow, openCommand = openTerminal, tunnel, openConfig = openFile, gh = findGh(), userHome } = {}) {
+export function createApp({ home = defaultHome(), agents: getAgents = checkAgents, openSignIn = openWindow, openCommand = openTerminal, tunnel, openConfig = openFile, gh = findGh(), userHome, discord: discordOptions } = {}) {
   let closing = false;
   const active = new Map(); // runId -> { root, stop, answers, listeners, control }
   const defs = () => readConfig(home).agents;
@@ -65,7 +66,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
   const runsDir = path.join(home, 'runs');
   const accounts = openAccounts(home), side = openSide(runsDir);
   accounts.sweep();
-  const queue = openQueue(home), uploads = openUploads(home), schedule = openSchedule(home), memory = openMemory(home), templates = openTemplates(home), rates = openRates(home);
+  const queue = openQueue(home), uploads = openUploads(home), schedule = openSchedule(home), memory = openMemory(home), templates = openTemplates(home), rates = openRates(home), discord = openDiscord(home, discordOptions);
   uploads.sweep(new Set([...queue.list(), ...schedule.list()].flatMap((q) => q.files ?? [])));
   let checkedFor, lastLook = 0;
   const checked = new Map(); // account id -> { at, status, busy }
@@ -130,7 +131,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     agents: Array.isArray(b.agents) ? b.agents.map(String).filter((x) => defOf(x)) : b.accounts ? Object.keys(b.accounts).filter((x) => defOf(x)) : undefined,
     planner: defOf(b.planner) ? b.planner : undefined, test: text(b.test), setup: text(b.setup),
     review: Boolean(b.review), fix: Boolean(b.fix), auto: Boolean(b.auto), compare: Boolean(b.compare), supervise: Boolean(b.supervise) && !b.compare, findTests: b.findTests !== false, maxTokens: Math.max(0, Math.min(1e10, Math.round(Number(b.maxTokens) || 0))), autoMerge: Boolean(b.autoMerge),
-    askFirst: b.askFirst !== false, pictures: b.pictures !== false, autoSwitch: b.autoSwitch !== false, security: b.security !== false, circles: b.circles !== false, preview: b.preview !== false, explain: b.question === true && b.explain === true, question: b.question === true,
+    askFirst: b.askFirst !== false, pictures: b.pictures !== false, autoSwitch: b.autoSwitch !== false, security: b.security !== false, circles: b.circles !== false, changeAgent: b.changeAgent !== false, preview: b.preview !== false, explain: b.question === true && b.explain === true, question: b.question === true,
     issue: Number.isInteger(b.issue?.number) && b.issue.number > 0 ? { number: b.issue.number } : undefined,
     skills: (Array.isArray(b.skills) ? b.skills : []).map(String).slice(0, 50), autoSkills: Boolean(b.autoSkills),
   });
@@ -214,6 +215,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     }
     mayStart();
     const stopper = new AbortController();
+    const toDiscord = discord.follow(task, { nameOf: (x) => defOf(x)?.name ?? x, past: again ? history(id) : [], unattended });
     const run = { root: folder.root, question: options.question, parent, accounts: team.map((d) => chosen[d.id].id), team: team.map((d) => d.id), answers: new Map(), listeners: new Set(), control: {} };
     run.stop = () => { stopper.abort(); for (const q of run.answers.values()) q.resolve(false); };
     // How full each plan is now, when that is known, to learn afterwards what a task takes.
@@ -226,11 +228,11 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
       runId: id, task, repo: folder.root, home, userHome, agreed, parent, stage, resume: again, options: { ...options, agents: run.team }, signal: stopper.signal, control: run.control,
       agents: team, author, bins: Object.fromEntries(team.map((d) => [d.id, a[d.id].command])),
       planner: options.planner, test: options.test, setup: options.setup, review: options.review, fix: options.fix, yes: (options.auto || unattended) && !options.issue, compare: options.compare, supervise: options.supervise, autoMerge: options.autoMerge && !options.issue, findTests: options.findTests, maxTokens: options.maxTokens, record: recordText(allStats(), run.team), files: uploads.find(files),
-      skills: { chosen: options.skills, auto: options.autoSkills }, mayAsk: options.askFirst && !unattended, pictures: options.pictures, autoSwitch: options.autoSwitch !== false, security: options.security !== false, circles: options.circles !== false, preview: options.preview !== false, explain: options.explain, question: options.question, issue: options.issue, modelChoices, accounts: chosen, models, efforts: options.efforts,
+      skills: { chosen: options.skills, auto: options.autoSkills }, mayAsk: options.askFirst && !unattended, pictures: options.pictures, autoSwitch: options.autoSwitch !== false, security: options.security !== false, circles: options.circles !== false, changeAgent: options.changeAgent !== false, preview: options.preview !== false, explain: options.explain, question: options.question, issue: options.issue, modelChoices, accounts: chosen, models, efforts: options.efforts,
       // Nobody is there for a scheduled task, so every question gets the careful answer: no.
       // Only an agent that goes in circles is replaced, once, because the others may well finish its part.
       ask: unattended ? async (kind, _, e) => (kind === 'stuck' && e.times === 1 && e.others.length ? { to: e.others[0] } : false) : (kind, askId) => new Promise((resolve) => { run.answers.set(askId, { kind, resolve }); }),
-      emit: (event) => { begun(); if (event.type === 'usage' && chosen[event.agent]) took.set(chosen[event.agent].id, (took.get(chosen[event.agent].id) ?? 0) + (event.input ?? 0) + (event.output ?? 0)); for (const send of run.listeners) send(event); },
+      emit: (event) => { begun(); toDiscord(event); if (event.type === 'usage' && chosen[event.agent]) took.set(chosen[event.agent].id, (took.get(chosen[event.agent].id) ?? 0) + (event.input ?? 0) + (event.output ?? 0)); for (const send of run.listeners) send(event); },
     }).then((r) => { result = r; }).catch((e) => { problem = e; }).finally(async () => {
       begun();
       active.delete(id);
@@ -442,6 +444,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
       if (area === 'inspect') { const f = await inspectFolder(mine(url.searchParams.get('path') || '.')); return { ...f, changes: f.changes.slice(0, 20), count: f.changes.length }; }
       if (area === 'runs' && isRunId(id ?? '') && action === 'events') { readRun(id, home); stream(req, res, id); return undefined; }
       if (area === 'remote') return remote.view();
+      if (area === 'discord') return discord.view();
       if (area === 'runs' && isRunId(id ?? '') && action === 'log') return logSince(id, Number(url.searchParams.get('after')) || 0);
       if (area === 'runs' && isRunId(id ?? '') && action === 'pictures') {
         if (!PICTURE.test(more ?? '')) return null;
@@ -468,6 +471,11 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     if (req.method === 'POST' && area === 'remote') {
       if (id === 'on') await remote.start(); else if (id === 'off') await remote.stop(); else if (id === 'code') remote.newCode(); else if (id === 'devices' && action) remote.drop(action); else return null;
       return remote.view();
+    }
+    if (req.method === 'POST' && area === 'discord') { // its address is as good as a password, so it never leaves this computer again
+      const body = await read();
+      if (id === 'connect') await discord.connect(body.url, body.level); else if (id === 'level') discord.setLevel(body.level); else if (id === 'test') await discord.test(); else if (id === 'off') discord.disconnect(); else return null;
+      return discord.view();
     }
     if (req.method === 'POST' && area === 'memory') {
       const body = await read();
@@ -579,7 +587,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
         run.answers.delete(body.ask);
         if (answer.kind === 'merge' && Array.isArray(body.comments) && body.comments.length) reply = { comments: body.comments };
         if (answer.kind === 'questions' && Array.isArray(body.answers)) reply = { answers: body.answers };
-        answer.resolve(reply ?? (answer.kind === 'rejected' ? ['again', 'use'].includes(body.choice) && body.choice : answer.kind === 'pick' ? String(body.pick ?? '') || false : answer.kind === 'limit' && (['other', 'wait'].includes(body.choice) || typeof body.to === 'string') || ['unfinished', 'stuck'].includes(answer.kind) && (body.choice === 'again' || typeof body.to === 'string') ? (body.to ? { to: body.to } : body.choice) : body.yes === true));
+        answer.resolve(reply ?? (answer.kind === 'rejected' ? (typeof body.to === 'string' ? { to: body.to } : ['again', 'use'].includes(body.choice) && body.choice) : answer.kind === 'pick' ? String(body.pick ?? '') || false : answer.kind === 'limit' && (['other', 'wait'].includes(body.choice) || typeof body.to === 'string') || ['unfinished', 'stuck'].includes(answer.kind) && (body.choice === 'again' || typeof body.to === 'string') ? (body.to ? { to: body.to } : body.choice) : body.yes === true));
         return {};
       }
     }
@@ -627,7 +635,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
       await respond(req, res, url);
     } catch (e) { fail(res, e); }
   });
-  return { server, active, close: () => { closing = true; clearInterval(clock); side.stopAll(); return Promise.all([remote.stop(), ...pending]); } };
+  return { server, active, close: () => { closing = true; clearInterval(clock); side.stopAll(); return Promise.all([remote.stop(), discord.close(), ...pending]); } };
 }
 
 async function readBody(req, max = 200000) {

@@ -150,6 +150,16 @@ When a limit is reached, the task pauses and keeps the work done so far. You can
 
 **When a plan is used up,** another agent of the task goes on by itself from the last commit, also at night. You are asked only when none is left. Switch this off in Options to be asked every time.
 
+### When an agent cannot go on
+
+The same happens for other reasons that stop an agent:
+
+- **Its safety check refuses the work.** Some services flag security work, even when it is yours to do. The part goes to another agent at once, and does not come back to the one that was flagged, also after **Continue**. You can still choose that agent yourself.
+- **It goes silent,** 25 minutes without a sign of life. The part goes to another agent at once.
+- **It breaks off.** It is started again once from its last commit, because many errors pass. After the second time another agent goes on.
+
+This also counts for the planner, the supervisor and the agents that check the result. When every agent has tried, you are asked, and you see what stopped each one. The next agent gets the same instructions, word for word: nothing is rewritten to get past a safety check, and the rules of each service still count. If a service flags work that you are allowed to do, ask it for access. The message in the task usually says where.
+
 ### Which agent is worth it
 
 The **Agents** page counts, for each agent, how many parts it did, how many failed, how often its work passed the first cross-check, how often you picked its version, and the time and tokens it needs for a part. The planner sees these numbers too, once an agent has done three parts, and gives work to the one that does better. Each task shows its own numbers under **Time and tokens**. Not every program reports its tokens.
@@ -161,7 +171,7 @@ The **Agents** page counts, for each agent, how many parts it did, how many fail
 1. You describe the task and choose a folder. Paste, drop or attach pictures and other files that belong to it. Any folder works, even an empty one. You can leave agents out of a task.
 2. The planner reads the project. When the task is unclear, it asks you up to three short questions first, or decides itself if you prefer. Then it proposes 1 to 4 parts. You can change any part, give it to another agent, remove parts, or ask for a different plan. The plan also shows the setup, build and test commands it found, which you can change or empty. For web pages it also names the command that starts the project and the page to look at. Nothing is touched until you accept it.
 3. Each part starts as soon as the parts it needs are done. If the plan has a build check, it runs first, and an agent gets one try to repair what it finds. Each agent works in its own copy of the project, on its own branch named after the agent and its part, such as `kimi-dark-mode`. After each step it makes a described git commit. You see its messages, files, commands and commits live, and can send it a message. It reads the message at its next commit, or right after it finishes. You can also change who does a part, before it starts or in the middle of it: the arrows next to its title give it to another agent, which goes on from the work so far.
-4. The parts are combined. When two of them changed the same lines, an agent makes one version of both. If a part stops early, it is started again once from its last commit. If that fails too, you choose: continue it, let another agent finish it, or go on without it. Then the result is tested, and cross-checked by another agent if you asked for that. Problems they find are sent back to be fixed, up to two rounds.
+4. The parts are combined. When two of them changed the same lines, an agent makes one version of both. If a part stops early, it is started again once from its last commit. If that fails too, another agent goes on. When none is left, you choose: continue it, let another agent finish it, or go on without it. Then the result is tested, and cross-checked by another agent if you asked for that. Problems they find are sent back to be fixed, up to two rounds.
 5. You read the result. Not right yet? Click a line, say what should change, and an agent does just that before you are asked again. For web pages you also see pictures of the page on a computer and on a phone.
 6. You choose **Merge** or **Keep separate**. The agents' branches stay, so you can look back at each commit. **Delete task** removes them.
 
@@ -172,6 +182,14 @@ The **Agents** page counts, for each agent, how many parts it did, how many fail
 A task too big for four parts, such as a whole product, is split into stages. The plan shows the first stage in detail and lists the ones after it. When you merge a stage, the next one starts by itself: its planner looks at what now exists, and you see its plan before anything is built. **Stop after this stage** in the plan leaves the later ones out. A stage you keep separate stops there until you merge it.
 
 If you turned on both starting without the plan and merging without asking, the stages follow each other with nobody looking, up to 12 of them. Set a token limit then.
+
+### When the supervisor keeps refusing
+
+A part that was sent back three times and is still not accepted goes to another agent, which looks at it with fresh eyes. This happens by itself once for each part. After that you decide: another agent, the same one again, use it anyway, or leave it out. You can switch this off in Options.
+
+### What all agents have used
+
+The Agents tab shows the tokens of all agents together and of each one. Next to it is what was lost: work done again after the supervisor sent a part back, and parts that failed. Claude and similar programs report while they work, the others when a piece of work ends.
 
 ### Agents that go in circles
 
@@ -234,6 +252,15 @@ What comes from outside goes through a separate door with its own login. A devic
 
 Your computer must stay on and awake. Cloudflare passes the traffic on and could read it, and gives no guarantee that its free tunnel always works.
 
+### Updates in Discord
+
+**Discord** in the side bar sends updates about your tasks to a channel: a task started, a part is finished or was sent back, another agent took over and why, the tests, when a task needs you, and how it ended.
+
+1. In Discord, open the settings of a channel on your own server, then **Integrations**, **Webhooks**, **New Webhook** and **Copy Webhook URL**.
+2. Open **Discord** in Orchestrator, paste the address and choose **Connect**. A first message appears in the channel.
+
+You can choose to hear only when a task needs you and when it ends. Use a private channel: the messages have the first line of your task and the titles of its parts. Code, errors, folders and your answers are never sent. Whoever has the address can write in your channel, so it is kept in `~/.orchestrator/discord.json` on your computer and never shown again. When Discord cannot be reached, the task goes on, and the message is tried again a few times.
+
 ### Project notes
 
 Each project has a short list of notes that every agent reads: what a supervisor had to send back and is worth knowing later, comments you ticked with **Remember this**, and notes you write yourself. See, change and delete them under **Project notes**. They are kept in `~/.orchestrator/memory.json`, not in your project.
@@ -284,7 +311,7 @@ You can:
 - **Merge now:** merge work you kept separate earlier.
 - **Undo merge:** take a merged task out of your project again, as one new commit. Your later work stays. If it changed the same lines, nothing is touched and you are told.
 - **Try it:** run the result in its own window, before or after merging.
-- **Send to GitHub:** send a merged project, or open a pull request for work you kept separate. When your project has no repository yet, you choose whether the new one is private or public. This needs the [GitHub CLI](https://cli.github.com), and nothing is sent until you confirm.
+- **Send to GitHub:** send a merged project, or open a pull request for work you kept separate. When your project has no repository yet, you choose whether the new one is private or public. Right after a merge the app asks you by itself. A project that is already on GitHub goes to the same repository, also after a follow-up. This needs the [GitHub CLI](https://cli.github.com), and nothing is sent until you confirm.
 - **Fix failed tests on GitHub:** after you send a project, the task shows what GitHub's own tests say. When they fail, **Fix this** fills in the error as the next task. The GitHub button next to the task box finds them too.
 - **Start from a GitHub issue:** the button next to the paper clip lists the open issues of your project's repository. You always see the plan of such a task, because anybody can write an issue. Keep the result separate, then **Send to GitHub** opens a pull request that closes the issue.
 - Click the bell to get a notification when a task needs you.
@@ -346,9 +373,12 @@ node bin/orchestrate.mjs "your task" --agents claude,kimi --review --fix --test 
 | `src/queue.mjs`, `src/stats.mjs` | Waiting tasks and attached files, and what each agent achieved |
 | `src/side.mjs` | The side chat |
 | `src/remote.mjs`, `src/qr.mjs` | The way in for your phone |
+| `src/discord.mjs` | Updates in Discord |
 | `src/pictures.mjs` | Pictures of the finished page |
 | `src/memory.mjs`, `src/schedule.mjs` | Project notes and scheduled tasks |
 | `src/skills.mjs`, `src/github.mjs`, `src/git.mjs` | Skills, GitHub, git |
 | `src/server.mjs`, `web/` | The local server and the page |
 
 History is kept in `~/.orchestrator`, outside this folder.
+
+The logos of the agents come from [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT). They belong to their owners, and only show which program is meant. This project is not made or approved by them.

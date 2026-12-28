@@ -13,6 +13,31 @@ const verdicts = (x) => x.of('review').filter((e) => e.state === 'done').map((e)
 const o = { supervise: true, options: {} };
 
 describe('supervised tasks', { concurrency: 3 }, () => {
+  it('gives a part to another agent after three refusals, once', async (t) => {
+    const x = setup(t), y = setup(t);
+    const [r, s] = await Promise.all([
+      x.go(plan(sub('a', 'claude', ['.'], 'WRITE a.txt A\nONLY codex')), { ...o, changeAgent: true, ask: answers(x, {}) }),
+      // When that does not help either, the user is asked, and can choose who goes on.
+      y.go(plan(sub('a', 'claude', ['.'], 'WRITE a.txt A\nREFUSE')), { ...o, changeAgent: true, ask: answers(y, { rejected: (e) => { y.refused = [...y.refused ?? [], [e.agent, e.times, e.others]]; return y.refused.length === 1 ? { to: 'claude' } : 'use'; } }) }),
+    ]);
+    assert.equal(r.status, 'merged', r.error);
+    assert.deepEqual(x.asked, ['plan', 'merge']);
+    assert.deepEqual(x.of('handover').map((e) => [e.agent, e.refused]), [['codex', 3]]);
+    assert.equal(verdicts(x).filter(([, v]) => v === 'needs_changes').length, 4);
+    assert.ok(prompts(x).some((q) => /sent back 3 times\. You take over/.test(q)));
+    assert.equal(s.status, 'merged', s.error);
+    assert.deepEqual(y.refused, [['codex', 6, ['claude']], ['claude', 9, ['codex']]]);
+    assert.deepEqual(y.of('handover').map((e) => e.agent), ['codex', 'claude']);
+  });
+  it('says that it works again after a stop during the last look', async (t) => {
+    const x = setup(t), stop = new AbortController(), p = { ...plan(sub('a', 'codex', ['a.txt'], 'WRITE a.txt A')), test_command: node('setTimeout(()=>{},1500)') };
+    const r = await x.go(p, { ...o, findTests: true, signal: stop.signal, ask: answers(x, {}), emit: (e) => { x.events.push(e); if (e.type === 'test' && e.state === 'running') stop.abort(); } });
+    assert.equal(r.status, 'stopped');
+    const from = x.events.length, next = await x.go([], { ...o, resume: true, runId: r.runId, ask: answers(x, {}) }), after = x.events.slice(from);
+    assert.equal(next.status, 'merged', next.error);
+    const at = after.findIndex((e) => e.type === 'status' && e.status === 'working');
+    assert.ok(at >= 0 && at < after.findIndex((e) => e.type === 'test'));
+  });
   it('can give a part it sends back to an agent that is able to do it', async (t) => {
     const x = setup(t), r = await x.go(plan(sub('a', 'claude', ['.'], 'WRITE a.txt A\nGIVE codex ran.txt')), { ...o, ask: answers(x, {}) });
     assert.equal(r.status, 'merged', r.error);

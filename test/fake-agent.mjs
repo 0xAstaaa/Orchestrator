@@ -26,6 +26,13 @@ if (args[0] === 'app-server') {
 const prompt = fs.readFileSync(0, 'utf8');
 const out = (o) => console.log(JSON.stringify(o));
 const say = (text) => out(kind === 'claude' ? { type: 'assistant', message: { content: [{ type: 'text', text }] } } : { type: 'item.completed', item: { id: 'x', type: 'agent_message', text } });
+const flag = (say) => { // the service's own safety check refuses the work
+  if (kind === 'claude' && say === 'quiet') { out({ type: 'result', is_error: false, stop_reason: 'refusal', result: '', usage: { input_tokens: 10, output_tokens: 0 } }); process.exit(0); }
+  if (kind === 'claude') out({ type: 'result', is_error: true, result: 'API Error: Claude Code is unable to respond to this request, which appears to violate our Usage Policy (https://www.anthropic.com/legal/aup). This request triggered restrictions on violative cyber content.' });
+  else out({ type: 'turn.failed', error: { message: `This content was flagged for possible cybersecurity risk. ${'If this seems wrong, try rephrasing your request. '.repeat(12)}` } });
+  process.exit(1);
+};
+const note = (what) => { if (process.env.FAKE_CALLS) fs.appendFileSync(process.env.FAKE_CALLS, `${kind} ${what}\n`); };
 const reply = (text, data) => {
   if (kind === 'claude') out({ type: 'result', is_error: false, result: text, structured_output: data, usage: { input_tokens: 10, cache_read_input_tokens: 90, output_tokens: 5 } });
   else fs.writeFileSync(args[args.indexOf('-o') + 1], data ? JSON.stringify(data) : text);
@@ -49,6 +56,8 @@ function commit(subject, description) {
 }
 if (process.env.FAKE_READS && /^(You plan work|Review another)/.test(prompt)) fs.appendFileSync(process.env.FAKE_READS, `${args.join(' ')}\n`);
 if (prompt.includes('supervisor')) fs.appendFileSync('../prompts.log', `${prompt}\n=====\n`); // the copies are inside the folder of the run
+// FLAGPLAN and FLAGBOSS <agent>: refused as planner, or as supervisor.
+if (new RegExp(`${prompt.startsWith('You are the supervisor') ? 'FLAGBOSS' : prompt.startsWith('You plan work') ? 'FLAGPLAN' : prompt.startsWith('A quick security check') ? 'FLAGEYE' : 'NEVER'} ${kind}\\b`).test(prompt)) flag();
 if (prompt.startsWith('You are the supervisor')) {
   const plans = JSON.parse(prompt.split('The task, as the user gave it:\n')[1].split('\n\nThe goal you wrote')[0].split('\n\nThe user was asked, and answered:')[0]);
   const once = (name) => { try { fs.writeFileSync(`../${name}`, '', { flag: 'wx' }); return true; } catch { return false; } };
@@ -61,6 +70,9 @@ if (prompt.startsWith('You are the supervisor')) {
       if (cmd === 'THINK' && once(`${id}-thought`)) { fs.writeFileSync(`../${id}-thinking`, ''); await new Promise((r) => setTimeout(r, Number(rest))); }
       if (cmd === 'MUTE' && (once('mute1') || once('mute2'))) process.exit(1);
     }
+    // ONLY <agent>: never good, unless that agent did it.
+    const [, only] = asked.match(/^ONLY (\w+)$/m) ?? [];
+    if (only && !prompt.includes(`One of them, "${only}", has finished`)) issues.push('Not good enough.');
     // GIVE <agent> <file>: not good before the file is there, and only that agent can make it.
     const [, to, file] = asked.match(/^GIVE (\w+) (.*)$/m) ?? [];
     if (to && !fs.existsSync(file)) reply('', { verdict: 'needs_changes', issues: [`WRITE ${file} by-${to}`], give_to: to });
@@ -98,7 +110,9 @@ if (prompt.startsWith('You are the supervisor')) {
   reply('finished');
 }
 async function obey(text) {
-  for (const [, cmd, rest] of text.matchAll(/^(?:- | {3})?(WRITE|COMMIT|SLEEP|FAIL|NEEDS|SAY|LIMIT|ARGS|WAIT|ONCE|CRASH|SPEND|RENAME|CIRCLE) ?(.*)$/gm)) {
+  for (const [, cmd, rest] of text.matchAll(/^(?:- | {3})?(WRITE|COMMIT|SLEEP|FAIL|NEEDS|SAY|LIMIT|ARGS|WAIT|ONCE|CRASH|SPEND|RENAME|CIRCLE|FLAG|HANG) ?(.*)$/gm)) {
+    if (cmd === 'FLAG' && rest.split(' ')[0] === kind) { note('flagged'); flag(rest.split(' ')[1]); }
+    if (cmd === 'HANG' && rest === kind) { note('hung'); await new Promise((r) => setTimeout(r, 600000)); }
     if (cmd === 'CIRCLE') { // CIRCLE <agent> <times> <command>: fails that often, unless it was told to try another way
       const [who, times, ...c] = rest.split(' '), command = c.join(' ');
       if (who !== kind || (prompt.includes('went in circles') && !command.startsWith('always'))) continue;
@@ -115,7 +129,8 @@ async function obey(text) {
       const [f, times] = rest.split(' '), n = fs.existsSync(f) ? Number(fs.readFileSync(f, 'utf8')) : 0;
       if (n < Number(times)) { fs.writeFileSync(f, String(n + 1)); console.error('told to fail'); process.exit(3); }
     }
-    if (cmd === 'FAIL') { console.error('told to fail'); process.exit(3); }
+    if (cmd === 'FAIL' && rest && rest !== kind) continue;
+    if (cmd === 'FAIL') { note('failed'); console.error('told to fail'); process.exit(3); }
     if (cmd === 'ARGS') fs.writeFileSync(rest, args.join(' '));
     if (cmd === 'LIMIT' && rest === kind) { // the plan's allowance ran out
       out(kind === 'claude' ? { type: 'result', is_error: true, result: "You've hit your session limit" } : { type: 'turn.failed', error: { message: "You've hit your usage limit." } });

@@ -224,6 +224,8 @@ export async function callAgent(def, { command, author, cwd, prompt, tree, inbox
     if (u) usage = { input: (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0), output: u.output_tokens ?? 0, cached: u.cache_read_input_tokens ?? 0 };
     if (!reply) error = 'Claude gave no final answer';
     else if (reply.is_error) error = text || 'Claude reported an error';
+    // A refused request can also arrive as an ordinary answer.
+    else if (reply.stop_reason === 'refusal' || (/^API Error\b/.test(text) && FLAGGED.test(text))) error = `the safety check of the service refused this${text ? `: ${text}` : ''}`;
   } else {
     const answerFile = path.join(workDir, `${name}.answer.txt`);
     fs.rmSync(answerFile, { force: true }); // from an earlier try
@@ -252,12 +254,13 @@ export async function callAgent(def, { command, author, cwd, prompt, tree, inbox
     if (!text) error = complaint ?? 'Codex gave no final answer';
   }
 
+  const cause = String(error ?? complaint ?? r.stderr);
   if (r.stopped) error = 'stopped';
   else if (r.timedOut) error = late(r);
-  else if (r.code !== 0) error = `exited with code ${r.code}: ${(error ?? r.stderr).trim().slice(-400)}`;
+  else if (r.code !== 0) error = `exited with code ${r.code}: ${cause.trim().slice(-400)}`;
   else if (!error && schema && !data) error = 'the reply did not match the requested format';
   // Used up the plan's allowance: the caller can pause instead of failing.
-  return { ok: !error, error, limit: isLimit(error, r, blocked), resetsAt, text, data, usage, ms: r.ms, logFile };
+  return { ok: !error, error, limit: isLimit(error, r, blocked), flagged: isFlagged(error, r, cause), timedOut: r.timedOut, resetsAt, text, data, usage, ms: r.ms, logFile };
 
   /** Any other program: started with the words from its settings, and it makes its own commits. */
   async function callOther() {
@@ -285,17 +288,22 @@ export async function callAgent(def, { command, author, cwd, prompt, tree, inbox
     if (tail) reader.line(tail);
     const text = reader.text(), data = schema ? jsonIn(text) : undefined;
     let error = reader.error();
+    const cause = String(error ?? r.stderr);
     if (r.stopped) error = 'stopped';
     else if (r.timedOut) error = late(r);
     else if (r.code !== 0) error = `exited with code ${r.code}: ${(error ?? (r.stderr.trim() || text)).trim().slice(-400)}`;
     else if (!error && schema && !data) error = 'the reply did not match the requested format';
     else if (!error && !text && !tree) error = `${def.name} gave no answer`;
-    return { ok: !error, error, limit: isLimit(error, r), text, data, usage: reader.usage(), ms: r.ms, logFile };
+    return { ok: !error, error, limit: isLimit(error, r), flagged: isFlagged(error, r, cause), timedOut: r.timedOut, text, data, usage: reader.usage(), ms: r.ms, logFile };
   }
 }
 const minutes = (ms) => (ms < 90000 ? `${Math.round(ms / 1000)} seconds` : `${Math.round(ms / 60000)} minutes`);
 const late = (r) => (r.idle ? `timed out: it gave no sign of life, ${minutes(r.ms)} after it started` : `timed out after ${minutes(r.ms)}`);
 const isLimit = (error, r, blocked = false) => Boolean(error) && !r.stopped && !r.timedOut && (blocked || /(usage|session|weekly|5-hour|rate) limit|hit your .{0,20}limit|out of .{0,20}usage|quota|insufficient balance/i.test(error));
+
+/** How the services say that their safety check refused the work. Only compared with their errors, never with what an agent says. */
+const FLAGGED = /\bflagged (?:for|as|by)\b|violat\w* (?:of )?(?:our|the|\w+['\u2019]s)? ?(?:usage|content|acceptable use) polic|content[ _](?:management )?policy|content[ _]filter|content exists risk|data_inspection_failed|prohibited_content|stop_reason\W+refusal|safety check of the service refused/i;
+const isFlagged = (error, r, cause) => Boolean(error) && !r.stopped && !r.timedOut && FLAGGED.test(cause);
 
 /** Whether an agent can be used now. Programs without a known check are taken at their word. */
 export async function loginStatus(def, command, env = agentEnv()) {

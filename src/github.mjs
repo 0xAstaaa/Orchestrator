@@ -13,7 +13,7 @@ export async function githubState(root, gh) {
   const url = remote.code === 0 ? remote.stdout.trim().replace(/\/\/[^/@]*@/, '//') : null;
   return {
     ready: auth.code === 0, problem: auth.code === -1 ? 'missing' : auth.code ? 'signed-out' : null,
-    remote: url, github: !url || /github\.com[/:]/i.test(url), branch: branch.stdout.trim(), ahead: ahead.code === 0 ? Number(ahead.stdout) || 0 : 0, name: path.basename(root).replace(/[^\w.-]+/g, '-'),
+    remote: url, github: !url || /github\.com[/:]/i.test(url), branch: branch.stdout.trim(), ahead: ahead.code === 0 ? Number(ahead.stdout) || 0 : 0, unsent: ahead.code !== 0 || Number(ahead.stdout) > 0, name: path.basename(root).replace(/[^\w.-]+/g, '-'),
   };
 }
 

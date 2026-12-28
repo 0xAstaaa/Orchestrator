@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { forecast, openRates, readCosts } from '../src/forecast.mjs';
-import { failedLog, githubChecks } from '../src/github.mjs';
+import { failedLog, githubChecks, githubState } from '../src/github.mjs';
 import { findBrowser } from '../src/pictures.mjs';
 import { setup, plan, sub } from './helpers.mjs';
 
@@ -42,6 +42,7 @@ describe('failed tests on GitHub', () => {
     const say = (...runs) => { process.env.FAKE_GH_RUNS = JSON.stringify(runs.map(([status, conclusion, event = 'push'], i) => ({ databaseId: i + 1, status, conclusion, event, workflowName: 'Tests', url: 'https://github.com/me/x/actions/runs/1' }))); };
     process.env.FAKE_GH_LOG = path.join(x.home, '..', 'gh.log');
     assert.deepEqual(await githubChecks(x.repo, gh), { state: 'none' }); // nothing was sent
+    assert.equal((await githubState(x.repo, gh)).unsent, true);
     execFileSync('git', ['init', '-q', '--bare', bare]);
     x.g('remote', 'add', 'origin', bare); x.g('push', '-q', '-u', 'origin', 'main'); x.g('remote', 'set-url', 'origin', 'https://github.com/me/x.git');
     say(['in_progress', null]); assert.equal((await githubChecks(x.repo, gh)).state, 'running');
@@ -50,8 +51,11 @@ describe('failed tests on GitHub', () => {
     const c = await githubChecks(x.repo, gh, true);
     assert.deepEqual([c.state, c.branch, c.ahead, c.names], ['failed', 'main', 0, ['Tests']]);
     assert.match(c.log, /Job "test \(linux\)":\nok 1\nnot ok 2 adds numbers\nError: Process completed/);
+    assert.equal((await githubState(x.repo, gh)).unsent, false);
+    x.write('more.txt', 'x'); x.g('add', '-A'); x.g('commit', '-qm', 'more');
+    assert.deepEqual([(await githubState(x.repo, gh)).unsent, (await githubState(x.repo, gh)).ahead], [true, 1]);
     const asked = fs.readFileSync(process.env.FAKE_GH_LOG, 'utf8');
-    assert.ok(asked.includes(x.g('rev-parse', 'HEAD')));
+    assert.ok(asked.includes(x.g('rev-parse', 'HEAD~1')));
   });
   it('keeps a long log short', () => {
     const long = Array.from({ length: 5 }, (_, j) => Array.from({ length: 3000 }, (_, i) => `job ${j}\tstep\t2026-01-01T00:00:00.0Z line ${i} ${i === 2000 ? 'Error: here' : ''}`).join('\n')).join('\n'), short = failedLog(long);
