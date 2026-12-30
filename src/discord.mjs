@@ -1,8 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { openGateway } from './gateway.mjs';
 import { UserError } from './git.mjs';
+import { makeStory, nightEmbed } from './story.mjs';
 
+const API = 'https://discord.com/api/v10';
 const HOSTS = ['discord.com', 'discordapp.com', 'ptb.discord.com', 'canary.discord.com'];
+const RIGHTS = 1024 + 2048 + 16384; // see the channel, send messages, show embeds
 /** The address of a webhook, checked. Whoever has it can write in the channel, so it is treated like a password. */
 export function webhookAddress(text) {
   let u;
@@ -11,132 +15,200 @@ export function webhookAddress(text) {
   const thread = u.searchParams.get('thread_id');
   return `https://${u.host}${u.pathname.replace(/\/$/, '')}${/^\d{5,25}$/.test(thread ?? '') ? `?thread_id=${thread}` : ''}`;
 }
+const STYLE = { good: 3 };
+/** Up to five buttons, in one row. The app finds the answer by its number, so nothing in Discord decides what an answer means. */
+const buttons = (run, ask, answers) => [{ type: 1, components: answers.slice(0, 5).map(([label, , style], i) => ({ type: 2, style: STYLE[style] ?? 2, label: label.slice(0, 80), custom_id: `o:${run}:${ask}:${i}` })) }];
 
-/** Titles are written by people and agents, so nothing in them may format, link or call anybody. */
-const plain = (text, max = 90) => { const t = String(text ?? '').replace(/\s+/g, ' ').trim(); return (t.length > max ? `${t.slice(0, max - 1).trimEnd()}\u2026` : t).replace(/[\\*_~`|>#[\]()<:@-]/g, '\\$&'); };
-const NEEDS = { git: 'your project needs a decision', plan: 'the plan is ready for you', merge: 'the result is ready to merge', pick: 'the versions are ready to compare', limit: 'an agent reached its usage limit', unfinished: 'a part is not finished', stuck: 'an agent is going in circles', budget: 'the token limit is reached', rejected: 'the supervisor does not accept a part', rounds: 'the supervisor wants to go on', questions: 'the planner has a question' };
-const ENDS = { merged: '\u2705 Finished and merged', kept: '\u2705 Finished. The work is on its own branch, not merged', reported: '\u2705 Finished. The answer is ready', failed: '\u274c The task failed', conflict: '\u274c The agents\u2019 work clashed, so it was not combined', stopped: '\u23f9\ufe0f Stopped' };
-const WHY = { flagged: 'was refused by its safety check', timeout: 'gave no answer in time', failed: 'failed twice' };
-
-/**
- * Turns the events of one task into short lines: { text, main }. `main` marks the ones that matter to somebody who is away.
- * It says titles, names and what happened. Never errors, code, commands or folders, because those can hold private things.
- */
-export function makeTeller({ nameOf, past = [], unattended = false }) {
-  const titles = new Map([['supervisor', 'the supervision'], ['plan', 'the plan']]), told = new Set();
-  let supervise = false;
-  const learn = (e) => {
-    if (e.type === 'run') supervise = Boolean(e.supervise);
-    if (e.type === 'plan') for (const s of e.plan?.subtasks ?? []) titles.set(s.id, s.title);
-    if (e.type === 'part') titles.set(e.sub.id, e.sub.title);
-  };
-  past.forEach(learn);
-  const part = (id) => `\u201c${plain(titles.get(id) ?? id, 70)}\u201d`;
-  const line = (e) => {
-    if (e.type === 'run') return ['\u25b6\ufe0f Started'];
-    if (e.type === 'resume') return ['\u25b6\ufe0f Continued'];
-    if (e.type === 'ask') return !unattended && [`\ud83d\udd14 **Needs you:** ${NEEDS[e.kind] ?? 'there is a question'}${e.lane && titles.has(e.lane) ? ` (${part(e.lane)})` : ''}`, true];
-    if (e.type === 'handover' && (e.from || e.limitOf || e.refused)) return [`\ud83d\udd01 ${e.refused ? `The supervisor refused ${part(e.lane)} ${e.refused} times` : `${plain(nameOf(e.from ?? e.limitOf))} ${e.limitOf ? 'reached its usage limit' : WHY[e.why] ?? 'stopped'}`}, so ${plain(nameOf(e.agent))} takes over${e.refused ? '' : ` ${part(e.lane)}`}`];
-    if (e.type === 'lane' && e.id !== 'supervisor') {
-      if (e.state === 'done' && !supervise) return [`\u2714\ufe0f ${part(e.id)} is finished`];
-      if (e.state === 'failed' && e.error !== 'stopped') return [`\u26a0\ufe0f ${part(e.id)} did not finish`];
-      if (e.state === 'conflict') return [`\u26a0\ufe0f ${part(e.id)} clashes with the other work`];
-    }
-    if (e.type === 'review' && e.supervisor && e.state === 'done') return [e.verdict === 'good' ? `\u2714\ufe0f ${part(e.lane)} is finished and accepted` : `\u21a9\ufe0f ${part(e.lane)} was sent back for changes`];
-    if (e.type === 'test' && !e.lane && e.state !== 'running') return [`${e.state === 'passed' ? '\u2714\ufe0f The tests passed' : '\u26a0\ufe0f The tests failed'}`];
-    if (e.type === 'early') return [`\u2714\ufe0f ${e.parts.length === 1 ? '1 part was' : `${e.parts.length} parts were`} merged early`];
-    if (e.type === 'status' && ENDS[e.status]) return [ENDS[e.status], true];
-    return null;
-  };
-  return (e) => {
-    learn(e);
-    const l = !told.has(e.n) && line(e);
-    told.add(e.n);
-    return l ? { text: l[0], main: Boolean(l[1]) } : null;
-  };
-}
-
-const send = (url, body, signal) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), redirect: 'error', signal });
+const request = (url, { method, headers, body }, signal) => fetch(url, { method, headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers }, body: body && JSON.stringify(body), redirect: 'error', signal });
 
 /**
- * Sends updates about tasks to a Discord channel of the user. Tasks never wait for it, and it can never make one fail.
- * `post(url, body, signal)` answers like fetch.
+ * Sends updates about tasks to a Discord channel of the user, through a webhook, or through a bot whose buttons answer questions.
+ * Tasks never wait for it, and it can never make one fail.
+ * `call(url, { method, headers, body }, signal)` answers like fetch. `onAnswer(run, ask, answer)` gives an answer to a task, and throws when it is too late.
  */
-export function openDiscord(home, { post = send, gapMs = 1500, retryMs = [5000, 30000, 120000] } = {}) {
+export function openDiscord(home, { call = request, socket, gapMs = 1500, cardMs = 15000, retryMs = [5000, 30000, 120000], onAnswer = () => { throw new UserError('Nothing waits for an answer.'); } } = {}) {
   const file = path.join(home, 'discord.json');
   const read = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return {}; } };
   const write = (v) => { fs.mkdirSync(home, { recursive: true }); fs.writeFileSync(`${file}.new`, JSON.stringify(v, null, 2), { mode: 0o600 }); fs.renameSync(`${file}.new`, file); };
-  let waiting = [], busy = null, problem, gone = false, sentAt, closing = false, wake = () => {}; // `gone`: Discord does not know the webhook any more
+  const isOn = (c) => Boolean(c.url || c.token && c.channel);
+  let waiting = [], busy = null, problem, gone = false, sentAt, closing = false, wake = () => {}, gateway = null, lost; // `gone`: Discord does not know the webhook or bot any more
+  const tasks = new Map(); // run -> { story, card: message id, dirty, cardAt, questions: ask -> { answers, id } }
   const pause = (ms) => new Promise((resolve) => { const timer = setTimeout(resolve, ms); wake = () => { clearTimeout(timer); resolve(); }; });
-  const message = (content) => ({ username: 'Orchestrator', content, allowed_mentions: { parse: [] }, flags: 4 });
 
-  /** One message. Returns nothing when it arrived, or { wait } to try again, or { problem, gone }. */
-  async function deliver(url, content) {
+  /** One request. Returns { data }, or { wait } to try again, or { problem, gone, retry, missing }. */
+  async function ask(url, { method = 'GET', body, token } = {}) {
     let r;
-    try { r = await post(url, message(content), AbortSignal.timeout(10000)); } catch { return { retry: true, problem: 'Discord could not be reached.' }; }
-    if (r.ok) return null;
+    try { r = await call(url, { method, body, headers: token ? { Authorization: `Bot ${token}` } : {} }, AbortSignal.timeout(10000)); } catch { return { retry: true, problem: 'Discord could not be reached.' }; }
+    if (r.ok) return { data: await r.json().catch(() => null) };
     if (r.status === 429) { const s = Number((await r.json().catch(() => ({}))).retry_after); return { wait: Math.min(300000, Math.max(1000, (s > 0 ? s : 5) * 1000)), problem: 'Discord asked to wait a moment.' }; }
-    if ([401, 403, 404].includes(r.status)) return { gone: true, problem: 'Discord does not know this webhook any more. Connect a new one.' };
+    if (r.status === 404 && method === 'PATCH') return { missing: true, problem: 'The message is gone.' }; // somebody deleted it
+    if ([401, 403, 404].includes(r.status)) return { gone: true, problem: token ? 'The bot cannot write in that channel any more. Invite it again, or connect it anew.' : 'Discord does not know this webhook any more. Connect a new one.' };
     return { retry: r.status >= 500, problem: `Discord did not take the message (${r.status}).` };
   }
-  /** What waits, joined to as few messages as possible. */
-  function nextMessage() {
-    let content = '', title, n = 0;
-    for (const l of waiting) {
-      const more = `${l.title === title ? '' : `${content ? '\n' : ''}**${l.title}**\n`}${l.text}\n`;
-      if (content && content.length + more.length > 1900) break;
-      content += more; title = l.title; n++;
+  /** Send a message, or change the one with this id. */
+  const put = (c, message, id) => {
+    const body = { allowed_mentions: { parse: [] }, ...message };
+    if (c.token) return ask(`${API}/channels/${c.channel}/messages${id ? `/${id}` : ''}`, { method: id ? 'PATCH' : 'POST', body, token: c.token });
+    const u = new URL(c.url);
+    if (id) u.pathname += `/messages/${id}`; else { u.searchParams.set('wait', 'true'); body.username = 'Orchestrator'; }
+    return ask(u.href, { method: id ? 'PATCH' : 'POST', body });
+  };
+
+  /** The next thing to send: changed questions first, then news, then the status cards. */
+  function next(c) {
+    const p = waiting[0];
+    if (p?.close) return { message: { embeds: [p.embed], components: [] }, id: p.id, done: () => waiting.shift() };
+    if (p?.ask) {
+      const t = tasks.get(p.run), can = c.token && p.answers;
+      const hint = p.answers && c.token ? '' : 'Open Orchestrator to answer.';
+      const embed = { ...p.embed, description: [p.embed.description, hint].filter(Boolean).join('\n\n') || undefined };
+      return { message: { embeds: [embed], ...(can ? { components: buttons(p.run, p.ask, p.answers) } : {}), ...(c.token && c.owner ? { content: `<@${c.owner}>`, allowed_mentions: { users: [c.owner] } } : {}) },
+        done: (data) => { waiting.shift(); const q = t?.questions.get(p.ask); if (q) { q.id = data?.id; q.embed = embed; if (q.closed) shut(p.run, p.ask, q.closed); } } };
     }
-    return { content, n };
+    if (p) {
+      let n = 1;
+      while (n < 10 && waiting[n] && !waiting[n].ask && !waiting[n].close) n++;
+      const batch = waiting.slice(0, n);
+      return { message: { embeds: batch.map((x) => x.embed) }, done: () => { waiting.splice(0, n); } };
+    }
+    for (const t of tasks.values()) if (t.dirty && (closing || t.over || Date.now() - t.cardAt >= cardMs)) {
+      return { message: { embeds: [t.story.card()] }, id: t.card, before: () => { t.dirty = false; }, again: () => { t.dirty = true; }, done: (data) => { t.cardAt = Date.now(); t.card ??= data?.id; if (t.over && !t.dirty) t.finished = true; }, missing: () => { t.card = undefined; t.dirty = true; } };
+    }
+    return null;
   }
   async function work() {
-    let failed = 0;
-    while (waiting.length && !gone) {
-      if (!closing) await pause(gapMs); // more often comes right after
-      const { url } = read();
-      if (!url) { waiting = []; return; }
-      const { content, n } = nextMessage(), batch = waiting.slice(0, n), bad = await deliver(url, content);
-      if (bad && url !== read().url) continue; // changed meanwhile, so that answer is about the old one
-      const done = () => { waiting = waiting.filter((x) => !batch.includes(x)); failed = 0; };
-      problem = bad?.problem;
-      if (!bad) { done(); sentAt = Date.now(); continue; }
-      if (bad.gone) { gone = true; waiting = []; return; }
-      if (closing || !bad.wait && (!bad.retry || failed >= retryMs.length)) { done(); if (closing) return; continue; }
-      await pause(bad.wait ?? retryMs[failed++]);
+    let failed = 0, first = true;
+    while (!gone) {
+      const c = read();
+      if (!isOn(c)) { waiting = []; return; }
+      if (!closing) await pause(first ? Math.min(gapMs, 300) : gapMs); // more often comes right after
+      first = false;
+      const job = next(c);
+      if (!job) {
+        for (const [run, t] of tasks) if (t.finished) tasks.delete(run);
+        const soon = [...tasks.values()].filter((t) => t.dirty).map((t) => t.cardAt + cardMs - Date.now());
+        if (!soon.length || closing) return;
+        await pause(Math.max(50, Math.min(...soon)));
+        continue;
+      }
+      job.before?.();
+      const r = await put(c, job.message, job.id);
+      if (JSON.stringify(c) !== JSON.stringify(read()) && !r.data) continue; // changed meanwhile, so that answer is about the old one
+      if (!r.problem) { problem = undefined; failed = 0; job.done(r.data); sentAt = Date.now(); continue; }
+      if (r.missing) { if (job.missing) job.missing(); else job.done(); continue; }
+      problem = r.problem;
+      if (r.gone) { gone = true; waiting = []; return; }
+      if (closing || !r.wait && (!r.retry || failed >= retryMs.length)) { job.done(); failed = 0; if (closing) return; continue; }
+      job.again?.(); // it did not arrive
+      await pause(r.wait ?? retryMs[failed++]);
     }
   }
-  const say = (title, text) => {
-    if (gone || closing || !read().url) return;
-    waiting.push({ title, text });
-    if (waiting.length > 200) waiting.shift();
-    busy ??= work().catch(() => {}).finally(() => { busy = null; });
+  const start = () => { busy ??= work().catch(() => {}).finally(() => { busy = null; if (!closing && !gone && waiting.length) start(); }); };
+  /** Take the buttons off a question, and say what became of it. */
+  const shut = (run, n, text) => {
+    const q = tasks.get(run)?.questions.get(n);
+    if (!q || q.shut) return;
+    if (!q.id) { q.closed = text; return; } // it is still on its way
+    q.shut = true;
+    waiting.unshift({ close: true, id: q.id, embed: { ...q.embed, color: 0x8b919a, description: [q.about, text].filter(Boolean).join('\n\n') } });
+    start();
   };
+
+  /** Somebody pressed a button. Only the owner of the bot may answer, wherever the message ends up. */
+  async function pressed(i) {
+    const c = read(), who = i.member?.user?.id ?? i.user?.id;
+    const reply = (type, data) => ask(`${API}/interactions/${i.id}/${i.token}/callback`, { method: 'POST', body: { type, data } });
+    const only = (content) => reply(4, { content, flags: 64, allowed_mentions: { parse: [] } });
+    const [, run, n, k] = String(i.data?.custom_id ?? '').match(/^o:([\w-]{1,60}):(\d{1,9}):(\d)$/) ?? [];
+    if (i.type !== 3 || !run) return;
+    if (!who || who !== c.owner || i.channel_id && i.channel_id !== c.channel) { await only('Only the owner of this bot can answer.'); return; }
+    const q = tasks.get(run)?.questions.get(Number(n)), choice = q?.answers?.[Number(k)];
+    if (!choice || q.shut || q.closed) { await only('This question was already answered, or its task is no longer running.'); return; }
+    q.shut = true; // before the task hears it, so it is not said twice
+    try { await onAnswer(run, Number(n), choice[1]); } catch (e) { q.shut = false; await only(e instanceof UserError ? e.message : 'That did not work. Open Orchestrator to answer.'); return; }
+    await reply(7, { embeds: [{ ...q.embed, color: 0x3fb27f, description: [q.about, `You chose: **${choice[0]}**`].filter(Boolean).join('\n\n') }], components: [], allowed_mentions: { parse: [] } });
+  }
+  const listen = () => {
+    gateway?.close();
+    gateway = null; lost = undefined;
+    const { token, channel } = read();
+    if (token && channel && !closing) gateway = openGateway({ token, socket, retryMs: retryMs[0], onPress: (i) => { pressed(i).catch(() => {}); }, onState: (p) => { lost = p; } });
+  };
+  listen();
+
+  const hello = { embeds: [{ color: 0x4f8ff7, title: 'Orchestrator is connected', description: 'Each task gets a card here that stays up to date. You also get a message when something matters.', footer: { text: 'Orchestrator' } }] };
+  const fresh = (c) => { write(c); gone = false; problem = undefined; sentAt = Date.now(); waiting = []; for (const t of tasks.values()) { t.card = undefined; t.dirty = true; } listen(); start(); };
+  const levelOf = (l) => (l === 'main' ? 'main' : 'all');
+  /** Who the bot is, and where it can write. */
+  async function lookUp(token) {
+    if (!/^[\w.-]{50,120}$/.test(token)) throw new UserError('That is not a bot token.');
+    const get = async (p) => { const r = await ask(API + p, { token }); if (r.problem) throw new UserError(r.gone ? 'Discord does not accept this token. Copy it again.' : r.problem); return r.data; };
+    const app = await get('/oauth2/applications/@me'), owner = app.team?.owner_user_id ?? app.owner?.id;
+    if (!owner) throw new UserError('Discord did not say who owns this bot, so it could not know whose answers count.');
+    const guilds = (await get('/users/@me/guilds')).slice(0, 20);
+    const channels = (await Promise.all(guilds.map(async (g) => (await get(`/guilds/${g.id}/channels`)).filter((x) => x.type === 0).map((x) => ({ id: x.id, name: x.name, server: g.name }))))).flat();
+    return { name: app.name, owner, channels, invite: `https://discord.com/oauth2/authorize?client_id=${app.id}&scope=bot&permissions=${RIGHTS}` };
+  }
   return {
-    /** Never the address itself: the page does not need it. */
-    view: () => { const { url, level } = read(); return { on: Boolean(url), level: level ?? 'all', problem: url ? problem : undefined, gone: Boolean(url) && gone, sentAt }; },
+    /** Never the address or the token: the page does not need them. */
+    view: () => { const c = read(), on = isOn(c); return { on, bot: Boolean(c.token), name: c.name, where: c.where, level: c.level ?? 'all', problem: on ? problem ?? lost : undefined, gone: on && gone, sentAt }; },
     async connect(address, level) {
-      const url = webhookAddress(address), bad = await deliver(url, 'Orchestrator is connected. Updates about your tasks will appear here.');
-      if (bad) throw new UserError(bad.gone ? 'Discord does not know this webhook. Copy its address again.' : bad.problem);
-      write({ url, level: level === 'main' ? 'main' : 'all' });
-      gone = false; problem = undefined; sentAt = Date.now();
+      const c = { url: webhookAddress(address), level: levelOf(level) }, r = await put(c, hello);
+      if (r.problem) throw new UserError(r.gone ? 'Discord does not know this webhook. Copy its address again.' : r.problem);
+      fresh(c);
     },
-    setLevel(level) { const now = read(); if (now.url) write({ ...now, level: level === 'main' ? 'main' : 'all' }); },
+    /** First look: keeps the token here and gives the channels to choose from. */
+    async findBot(token) {
+      const { owner: _, ...found } = await lookUp(String(token ?? '').trim());
+      return found;
+    },
+    async connectBot(token, channel, level) {
+      const t = String(token ?? '').trim(), found = await lookUp(t), where = found.channels.find((x) => x.id === String(channel));
+      if (!where) throw new UserError('Choose a channel the bot can see.');
+      const c = { token: t, channel: where.id, owner: found.owner, name: found.name, where: `#${where.name}, ${where.server}`, level: levelOf(level) }, r = await put(c, hello);
+      if (r.problem) throw new UserError(r.gone ? 'The bot may not write in that channel. Give it the right to send messages there, or choose another one.' : r.problem);
+      fresh(c);
+    },
+    setLevel(level) { const now = read(); if (isOn(now)) write({ ...now, level: levelOf(level) }); },
     async test() {
-      const { url } = read();
-      if (!url) throw new UserError('Connect a webhook first.');
-      const bad = await deliver(url, 'This is a test message from Orchestrator.');
-      if (bad?.gone) gone = true;
-      problem = bad?.problem;
-      if (bad) throw new UserError(bad.problem);
+      const c = read();
+      if (!isOn(c)) throw new UserError('Connect Discord first.');
+      const r = await put(c, { embeds: [{ color: 0x3fb27f, title: 'It works', description: 'This is a test message from Orchestrator.', footer: { text: 'Orchestrator' } }] });
+      if (r.gone) gone = true;
+      problem = r.problem;
+      if (r.problem) throw new UserError(r.problem);
       gone = false; sentAt = Date.now();
     },
-    disconnect() { fs.rmSync(file, { force: true }); waiting = []; gone = false; problem = undefined; sentAt = undefined; },
+    disconnect() { fs.rmSync(file, { force: true }); waiting = []; gone = false; problem = undefined; sentAt = undefined; listen(); },
     /** Follow one task. Returns a function that takes its events. */
-    follow(task, options) {
-      const tell = makeTeller(options), title = plain(String(task).trim().split('\n')[0]);
-      return (event) => { try { const l = tell(event); if (l && (l.main || read().level !== 'main')) say(title, l.text); } catch { /* an update that could not be written is no reason to stop */ } };
+    follow(run, task, options) {
+      const t = { story: makeStory({ task, ...options }), dirty: false, cardAt: 0, questions: new Map() };
+      tasks.set(run, t);
+      return (event) => {
+        try {
+          const { card, posts, over, answered } = t.story.hear(event), c = read();
+          if (!isOn(c) || gone || closing) return;
+          if (card) t.dirty = true;
+          if (over) { t.over = true; for (const n of t.questions.keys()) shut(run, n, 'The task has ended.'); }
+          for (const p of posts) if (p.main || c.level !== 'main') {
+            if (p.ask) t.questions.set(p.ask, { answers: p.answers, embed: p.embed, about: p.embed.description });
+            waiting.push({ ...p, run });
+          }
+          if (answered) shut(run, answered, 'Answered.');
+          if (waiting.length > 200) waiting.splice(0, waiting.length - 200);
+          if (card || posts.length) start();
+        } catch { /* an update that could not be written is no reason to stop */ }
+      };
+    },
+    /** The report of a night shift. */
+    night(n) {
+      try {
+        if (!isOn(read()) || gone || closing) return;
+        waiting.push({ main: true, run: 'night', embed: nightEmbed(n) });
+        start();
+      } catch { /* the page has the report too */ }
     },
     /** Send what still waits, but do not keep the app open for long. */
-    async close(ms = 3000) { closing = true; wake(); let timer; await Promise.race([busy, new Promise((r) => { timer = setTimeout(r, ms); })]); clearTimeout(timer); },
+    async close(ms = 3000) { closing = true; gateway?.close(); wake(); if (!busy && [...tasks.values()].some((t) => t.dirty)) start(); let timer; await Promise.race([busy, new Promise((r) => { timer = setTimeout(r, ms); })]); clearTimeout(timer); },
   };
 }

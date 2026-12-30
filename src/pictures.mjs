@@ -67,6 +67,23 @@ async function connect(address) {
   };
 }
 
+/** Runs in the page. Lists what a person can see: its place, what it is, and how to find it in the code. */
+/* node:coverage ignore next */
+function findParts(height) {
+  const out = [], clean = (t) => String(t ?? '').replace(/\s+/g, ' ').trim();
+  const nameOf = (n) => { const id = n.id && /^[A-Za-z][\w-]{0,60}$/.test(n.id) ? `#${n.id}` : '', cls = id ? '' : [...n.classList].filter((c) => /^[A-Za-z][\w-]{0,40}$/.test(c)).slice(0, 2).map((c) => `.${c}`).join(''); return n.localName + id + cls; };
+  for (const n of document.body?.querySelectorAll('*') ?? []) {
+    if (out.length >= 1500) break;
+    if (['script', 'style', 'br', 'template', 'noscript', 'path', 'g', 'source'].includes(n.localName)) continue;
+    const r = n.getBoundingClientRect(), s = getComputedStyle(n), x = r.left + scrollX, y = r.top + scrollY;
+    if (r.width < 6 || r.height < 6 || y > height || s.visibility === 'hidden' || Number(s.opacity) === 0) continue;
+    const way = [];
+    for (let p = n; p && p !== document.body && way.length < 4; p = p.parentElement) { way.unshift(nameOf(p)); if (p.id) break; }
+    out.push({ x: Math.round(x), y: Math.round(y), w: Math.round(r.width), h: Math.round(r.height), at: way.join(' > ').slice(0, 300), text: clean(n.getAttribute('aria-label') || n.getAttribute('alt') || n.innerText).slice(0, 80) });
+  }
+  return out;
+}
+
 /**
  * Start a project, open its page in a browser nobody sees, and take a picture in each size.
  * `page` is a local address that `command` serves, or a file in `dir`. Everything started here is ended again.
@@ -142,6 +159,9 @@ export async function takePictures({ dir, page, command, out, mark, signal, read
       const height = Math.min(TALLEST, Math.max(s.height, is.high));
       const { data } = await tell('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true, clip: { x: 0, y: 0, width: s.width, height, scale: 1 } });
       const file = `${mark}-${s.id}.png`;
+      // What lies where, so somebody can point at it.
+      const { result: { value: parts = [] } = {} } = await tell('Runtime.evaluate', { returnByValue: true, expression: `(${findParts})(${height})` }).catch(() => ({}));
+      fs.writeFileSync(path.join(out, `${file}.json`), JSON.stringify(parts));
       fs.writeFileSync(path.join(out, file), Buffer.from(data, 'base64'));
       pictures.push({ file, path: path.join(out, file), name: s.name, width: s.width, height });
     }

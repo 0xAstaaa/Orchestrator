@@ -142,6 +142,10 @@ The image has OpenCode, Kimi, Gemini and Qwen Code. For another program, make yo
 
 Each agent is asked for its own list, so new models appear by themselves once its program is up to date. Choose the model and thinking effort for each agent when you start a task. With **Automatic for each part**, the planner picks a fast model for simple parts and a strong one for hard parts, from the agent's own list. You see its choice in the plan. **Another model** takes a name that is not on the list.
 
+### Change the agent or its model
+
+The arrows next to a part's title open a small window, also while the part is being worked on. Choose who goes on, and with which model. The commits stay, and only the step it was doing starts again. A model counts for that part, or for everything that agent still does in this task. The supervisor and the planner can be changed the same way.
+
 ### Accounts and usage
 
 Claude and Codex can have several accounts, each with its own settings folder. **Sign in** opens the official sign-in in a separate window; this app never sees your password. Only add accounts that are your own. The **Agents** page shows how much of each limit is used and when it resets.
@@ -170,7 +174,7 @@ The **Agents** page counts, for each agent, how many parts it did, how many fail
 
 1. You describe the task and choose a folder. Paste, drop or attach pictures and other files that belong to it. Any folder works, even an empty one. You can leave agents out of a task.
 2. The planner reads the project. When the task is unclear, it asks you up to three short questions first, or decides itself if you prefer. Then it proposes 1 to 4 parts. You can change any part, give it to another agent, remove parts, or ask for a different plan. The plan also shows the setup, build and test commands it found, which you can change or empty. For web pages it also names the command that starts the project and the page to look at. Nothing is touched until you accept it.
-3. Each part starts as soon as the parts it needs are done. If the plan has a build check, it runs first, and an agent gets one try to repair what it finds. Each agent works in its own copy of the project, on its own branch named after the agent and its part, such as `kimi-dark-mode`. After each step it makes a described git commit. You see its messages, files, commands and commits live, and can send it a message. It reads the message at its next commit, or right after it finishes. You can also change who does a part, before it starts or in the middle of it: the arrows next to its title give it to another agent, which goes on from the work so far.
+3. Each part starts as soon as the parts it needs are done. If the plan has a build check, it runs first, and an agent gets one try to repair what it finds. Each agent works in its own copy of the project, on its own branch named after the agent and its part, such as `kimi-dark-mode`. After each step it makes a described git commit. You see its messages, files, commands and commits live, and can send it a message. It reads the message at its next commit, or right after it finishes. You can also change who does a part, before it starts or in the middle of it: the arrows next to its title give it to another agent, or to the same agent with [another model](#change-the-agent-or-its-model). The work so far is kept.
 4. The parts are combined. When two of them changed the same lines, an agent makes one version of both. If a part stops early, it is started again once from its last commit. If that fails too, another agent goes on. When none is left, you choose: continue it, let another agent finish it, or go on without it. Then the result is tested, and cross-checked by another agent if you asked for that. Problems they find are sent back to be fixed, up to two rounds.
 5. You read the result. Not right yet? Click a line, say what should change, and an agent does just that before you are asked again. For web pages you also see pictures of the page on a computer and on a phone.
 6. You choose **Merge** or **Keep separate**. The agents' branches stay, so you can look back at each commit. **Delete task** removes them.
@@ -183,6 +187,12 @@ A task too big for four parts, such as a whole product, is split into stages. Th
 
 If you turned on both starting without the plan and merging without asking, the stages follow each other with nobody looking, up to 12 of them. Set a token limit then.
 
+### Change the plan while they work
+
+Write to the **Planner** at the left of the Agents tab, or to the **Supervisor** in a supervised team: "Also add a dark mode", "Leave out the login page", "Tell the one who makes the page to use blue". It reads what is there so far, and then adds new parts, changes or drops parts that have not started, stops a part you do not want any more, or passes your words on to an agent. It answers you, and lists what it changed. New parts start at once when nothing is in their way.
+
+It cannot add commands: setup, build and test commands stay the ones you accepted. Once all parts are done, write a comment on the result instead, or start a follow-up. Each message costs some tokens, because the planner looks at the project again. For a question that should change nothing, use the side chat.
+
 ### When the supervisor keeps refusing
 
 A part that was sent back three times and is still not accepted goes to another agent, which looks at it with fresh eyes. This happens by itself once for each part. After that you decide: another agent, the same one again, use it anyway, or leave it out. You can switch this off in Options.
@@ -190,6 +200,22 @@ A part that was sent back three times and is still not accepted goes to another 
 ### What all agents have used
 
 The Agents tab shows the tokens of all agents together and of each one. Next to it is what was lost: work done again after the supervisor sent a part back, and parts that failed. Claude and similar programs report while they work, the others when a piece of work ends.
+
+### A second opinion on the plan
+
+Before you see a plan, another agent looks for mistakes in it: something you asked for that no part covers, a wrong idea of the project, parts that will get in each other's way. The planner improves the plan once. The plan shows what was found. This costs one short read and needs two agents. Switch it off in Options.
+
+### Agent duel
+
+Turn on **Agent duel at the end** in Options, and one agent tries to break the finished work. It proves each fault with a test that fails, another agent repairs the cause, and the first one tries again, up to three rounds. The tests stay in your project. The attacker works only in a copy on your computer. It is told never to contact other machines, but an agent that may run commands could, so choose its permissions accordingly.
+
+### Learning from refused work
+
+After a task in which work was refused more than once, one agent looks for what would have prevented it, and suggests up to three notes, rules or skills. You find them under **Project rules**, can change the words, and keep or drop each one. Nothing counts before you keep it. Tasks from a GitHub issue are left out, because a stranger wrote their text.
+
+### Parts that cost too much
+
+When the supervisor looks at a part again, it gets only what changed since its last look. And before a part that has used 10 million tokens is sent back once more, you are asked: another agent, the same one again, use it as it is, or leave it out. Change the number in Options, or empty it.
 
 ### Agents that go in circles
 
@@ -238,6 +264,22 @@ For web pages, new pictures of the page appear beside the agents after every fin
 
 When the plan names a page, Orchestrator starts the finished project with the command you accepted, opens the page in your Chrome or Edge without showing it, takes two pictures, and ends everything it started. An agent looks at them for broken design, and problems are repaired like failed tests. If another program already uses the page's port, no pictures are taken, because they could show the wrong page. The same goes for projects that start in Docker, because their containers would keep running. Turn this off with **Take pictures of web pages** in **Options**.
 
+### Point at what should change
+
+Click a picture of the page to see it large, then click anything in it: a button, a heading, a picture. Say what should change, and an agent hears exactly which element you mean. While agents build, it goes to the planner. When the result is ready, it becomes a comment. After that it is added to your follow-up.
+
+### Replay as a film
+
+In the menu of a finished task, **Replay as a film** shows the whole task in under a minute: agents start, commits appear, parts are sent back and accepted. **Save as a video** records it in your browser. **Hide titles** leaves out what the task was about, before you share it.
+
+### Night shift
+
+Under **Night shift**, write a list of small jobs, set one budget for all of them, and choose when to start. They are done one after another, without questions. When every agent has reached its limit, it waits up to six hours for the reset. In the morning a report says what is finished, what failed and what waits for you, also in Discord. With a test command you can let a job merge by itself when its tests pass, so the next one builds on it. Otherwise each job waits on its own branch. The computer must stay on and awake.
+
+### Recipes
+
+A recipe is a setup that works, in one file: a task, its settings, your skills it uses, and if you like the rules and notes of a project. Make one from a template under **Recipes**, and send it to somebody. A recipe never holds accounts, permissions, commands or folders. When you open one from somebody else, you see everything in it first. Agents follow what is written there, so use only recipes from people you trust. Its rules can only make yours stricter.
+
 ### On your phone
 
 **Phone** in the side bar lets you follow tasks, answer questions, merge and start new tasks from anywhere.
@@ -252,14 +294,31 @@ What comes from outside goes through a separate door with its own login. A devic
 
 Your computer must stay on and awake. Cloudflare passes the traffic on and could read it, and gives no guarantee that its free tunnel always works.
 
-### Updates in Discord
+### Discord
 
-**Discord** in the side bar sends updates about your tasks to a channel: a task started, a part is finished or was sent back, another agent took over and why, the tests, when a task needs you, and how it ended.
+**Discord** in the side bar keeps you up to date in a channel. Each task gets a card that shows how far every part is, the time and the tokens, and that is changed in place. New messages come only when a part is finished, another agent takes over, a task needs you, or it ends. You can also choose only the last two.
 
-1. In Discord, open the settings of a channel on your own server, then **Integrations**, **Webhooks**, **New Webhook** and **Copy Webhook URL**.
-2. Open **Discord** in Orchestrator, paste the address and choose **Connect**. A first message appears in the channel.
+There are two ways to connect:
 
-You can choose to hear only when a task needs you and when it ends. Use a private channel: the messages have the first line of your task and the titles of its parts. Code, errors, folders and your answers are never sent. Whoever has the address can write in your channel, so it is kept in `~/.orchestrator/discord.json` on your computer and never shown again. When Discord cannot be reached, the task goes on, and the message is tried again a few times.
+- **A webhook** only sends. In Discord, open the settings of a channel on your own server, then **Integrations**, **Webhooks**, **New Webhook** and **Copy Webhook URL**, and paste it.
+- **Your own bot** also has buttons, so you can answer from your phone: Merge, Go on, use another agent. Make an application on the [Discord developer page](https://discord.com/developers/applications), copy the token under **Bot**, and paste it. The app then gives you the invitation and lists the channels.
+
+With a bot, only its owner can press the buttons, and it cannot read what people write. A plan that holds commands, a task from a GitHub issue, and a result that may hold a password are only decided in Orchestrator, because you should see them first.
+
+Use a private channel: the messages have the first line of your task and the titles of its parts. Code, errors, folders and commands are never sent. The address or token is as good as a password. It is kept in `~/.orchestrator/discord.json` on your computer and never shown again. When Discord cannot be reached, the task goes on, and the message is tried again a few times.
+
+### Project rules
+
+**Project rules** in the side bar say what agents may do in a project. They count for every task that starts or continues there, and are kept in `~/.orchestrator/rules.json`, where no agent finds them in its copy.
+
+| Rule | Held how |
+|---|---|
+| Files and folders nobody may change | Enforced. A change to them is undone before the work is used. `*` stands for any part of a name, `**` for any folders. |
+| The most an agent may do | Enforced. Claude and Codex get less here if they have more. Programs that decide for themselves, such as OpenCode, are refused, unless they run in a container. |
+| Websites they may contact | Partly. Claude's web tool is held to them, unless Claude has full access. Commands are not: every agent is told, but nothing stops a command. |
+| Rules in your own words | Told to every agent and to the supervisor, above everything else. |
+
+For work with a strict scope, such as a bug bounty, choose **Safe only** as well, and test the live target yourself.
 
 ### Project notes
 
@@ -339,6 +398,15 @@ With **Use all my skills where they fit**, the planner picks from all of them fo
 - **Changes you make while the agents work** are never overwritten.
 - Very broad folders, such as your whole user folder or Documents, are refused.
 
+## Updating
+
+When a new version is on GitHub, a notice appears in the side bar, with what has changed. Choose **Update**. The app downloads it, tries whether it can start, and starts again by itself. Tasks that are working stop after the next commit of each agent, or at once if you prefer, and go on by themselves afterwards. If something is wrong with the new version, the old one stays. Phone access turns off.
+
+- Started with `npx` or installed with npm: the new version is kept in `~/.orchestrator/app`, and the same command uses it from then on.
+- In a copy made with `git clone`: that copy is updated. If you changed files in it, nothing is overwritten, and you are told.
+
+The app looks for a new version when it starts and every six hours. This only asks GitHub for the newest commit and sends nothing about you or your projects. To switch it off, add `"updates": false` to the config file.
+
 ## Safety limits
 
 - With the standard permissions, agents in Claude Code's program can edit files in their copy but cannot run commands, and Codex runs commands in its own sandbox. You can [allow more](#permissions).
@@ -373,7 +441,11 @@ node bin/orchestrate.mjs "your task" --agents claude,kimi --review --fix --test 
 | `src/queue.mjs`, `src/stats.mjs` | Waiting tasks and attached files, and what each agent achieved |
 | `src/side.mjs` | The side chat |
 | `src/remote.mjs`, `src/qr.mjs` | The way in for your phone |
-| `src/discord.mjs` | Updates in Discord |
+| `src/discord.mjs`, `src/story.mjs`, `src/gateway.mjs` | Discord: sending, what it says, and the buttons |
+| `src/rules.mjs` | Project rules |
+| `src/learn.mjs`, `src/night.mjs`, `src/recipe.mjs` | Learning from refused work, the night shift, recipes |
+| `web/replay.js` | The film of a task |
+| `src/update.mjs` | Starting again with a new version |
 | `src/pictures.mjs` | Pictures of the finished page |
 | `src/memory.mjs`, `src/schedule.mjs` | Project notes and scheduled tasks |
 | `src/skills.mjs`, `src/github.mjs`, `src/git.mjs` | Skills, GitHub, git |

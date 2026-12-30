@@ -168,7 +168,7 @@ export function makeReader(engine, { cwd, act, committed, hideJson }) {
  * With `tree` it may edit that copy and commit to it; otherwise it can only read.
  * With a schema, `data` holds the parsed JSON answer.
  */
-export async function callAgent(def, { command, author, cwd, prompt, tree, inbox, files = [], readable = [], schema, model, effort, env: accountEnv, timeoutMs, idleMs, workDir, name, act = () => {}, committed = () => {}, spending = () => {}, signal }) {
+export async function callAgent(def, { command, author, cwd, prompt, tree, inbox, locked = [], files = [], readable = [], schema, model, effort, env: accountEnv, timeoutMs, idleMs, workDir, name, act = () => {}, committed = () => {}, spending = () => {}, signal }) {
   const [file, ...prefix] = command;
   const logFile = path.join(workDir, `${name}.log`);
   const env = { ...(accountEnv ?? agentEnv()) };
@@ -199,7 +199,7 @@ export async function callAgent(def, { command, author, cwd, prompt, tree, inbox
   let tool;
   if (tree) {
     const settings = path.join(workDir, `${name}.tool.json`);
-    fs.writeFileSync(settings, JSON.stringify({ tree, author, inbox }));
+    fs.writeFileSync(settings, JSON.stringify({ tree, author, inbox, locked }));
     tool = { command: process.execPath, args: [COMMIT_TOOL, settings] };
   }
   let r, text = '', data, error;
@@ -209,7 +209,7 @@ export async function callAgent(def, { command, author, cwd, prompt, tree, inbox
     const args = ['-p', '--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--strict-mcp-config',
       '--setting-sources', 'user', '--permission-prompts', 'none',
       ...(tree ? claudeWords(level) : ['--permission-mode', 'default', '--tools', 'Read,Glob,Grep'])];
-    if (tool) args.push('--mcp-config', JSON.stringify({ mcpServers: { work: tool } }), '--allowedTools', 'mcp__work__commit', ...claudeAllowed(level));
+    if (tool) args.push('--mcp-config', JSON.stringify({ mcpServers: { work: tool } }), '--allowedTools', 'mcp__work__commit', ...claudeAllowed(level, def.sites));
     // Skills live outside the project: reading them is allowed, changing them is not.
     if (readable.length) args.push('--settings', JSON.stringify({ permissions: { allow: readable.map((d) => `Read(/${path.resolve(d).replace(/^([A-Za-z]):/, (_, l) => `/${l.toLowerCase()}`).replaceAll('\\', '/')}/**)`) } }));
     if (schema) args.push('--json-schema', JSON.stringify(schema));

@@ -46,7 +46,8 @@ export const claudeWords = (level) => ({
   commands: ['--permission-mode', 'acceptEdits', '--tools', 'Read,Glob,Grep,Edit,Write,Bash,WebFetch,WebSearch'],
   full: ['--dangerously-skip-permissions', '--tools', 'default'],
 }[level]);
-export const claudeAllowed = (level) => (level === 'commands' ? ['Bash', 'WebFetch', 'WebSearch'] : []);
+/** With `sites`, its web tool opens only those, and it cannot search. Commands are not held back by this. */
+export const claudeAllowed = (level, sites = []) => (level !== 'commands' ? [] : sites.length ? ['Bash', ...sites.map((s) => `WebFetch(domain:${s})`)] : ['Bash', 'WebFetch', 'WebSearch']);
 export const codexWords = (level) => ({
   safe: ['-s', 'workspace-write'],
   commands: ['-s', 'workspace-write', '-c', 'sandbox_workspace_write.network_access=true'],

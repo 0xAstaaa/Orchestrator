@@ -49,6 +49,22 @@ describe('server', { concurrency: 3 }, () => {
     for (const [p, type] of [['/', 'text/html'], ['/app.js', 'text/javascript'], ['/logos.js', 'text/javascript'], ['/worker.js', 'text/javascript'], ['/style.css', 'text/css']]) { const r = await fetch(a.url + p); assert.deepEqual([r.status, r.headers.get('content-type').split(';')[0]], [200, type], p); }
     for (const [, file] of (await (await fetch(`${a.url}/app.js`)).text()).matchAll(/^import .* from '\.(\/[^']+)'/gm)) assert.equal((await fetch(a.url + file)).status, 200, file);
   });
+  it('changes the model and the plan of a working task, and takes a question back', async (t) => {
+    const a = await app(t), { id } = await a.start(plan(sub('a', 'claude', ['a.txt'], 'WAIT ../go\nARGS a.txt')), { auto: true, security: false, models: { claude: 'opus' } }), at = `/api/runs/${id}`;
+    await a.watch(id, (e) => e.type === 'lane' && e.state === 'working');
+    assert.equal((await a.post(`${at}/handover`, { lane: 'a', to: 'claude', model: '--evil x' })).code, 400);
+    assert.equal((await a.post(`${at}/handover`, { lane: 'a', to: 'claude', model: 'haiku', rest: true })).code, 200);
+    assert.equal((await a.post(`${at}/message`, { lane: 'supervisor', text: JSON.stringify({ add: [{ ...sub('b', 'claude', ['b.txt'], 'ARGS b.txt'), skills: [], model: '' }] }) })).code, 200);
+    await a.watch(id, (e) => e.type === 'lane' && e.id === 'b' && e.state === 'done');
+    fs.writeFileSync(path.join(a.x.home, 'runs', id, 'go'), '');
+    const { n } = (await a.watch(id, isAsk('merge'))).at(-1);
+    const refused = await a.post(`${at}/message`, { lane: 'supervisor', text: 'more' });
+    assert.deepEqual([refused.code, /done with the parts/.test(refused.error)], [400, true]);
+    await a.post(`${at}/answer`, { ask: n, yes: true });
+    await a.watch(id, () => false);
+    for (const f of ['a.txt', 'b.txt']) assert.match(a.x.read(f), /--model haiku/);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(a.x.home, 'runs', id, 'run.json'), 'utf8')).options.models.claude, 'haiku');
+  });
   it('goes on with other permissions, when the user chose them', async (t) => {
     const a = await app(t), { id } = await a.start(plan(sub('a', 'claude', ['.'], 'ARGS a.txt')), { permissions: { claude: 'safe' }, security: false });
     await a.watch(id, isAsk('plan'));

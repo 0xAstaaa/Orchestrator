@@ -2,7 +2,10 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { loginStatus } from './agents.mjs';
+import { callAgent, loginStatus } from './agents.mjs';
+import { LEARN_SCHEMA, learnPrompt, openIdeas, troubleIn } from './learn.mjs';
+import { atClock, openNight } from './night.mjs';
+import { cleanRecipe, readRecipe, stricter } from './recipe.mjs';
 import { PRESETS, addPreset, canPlan, readConfig, setPermissions } from './config.mjs';
 import { openAccounts, checkAccount, hasAccounts, openWindow, openTerminal, openFile, EFFORT, MODEL_NAME } from './accounts.mjs';
 import { openDiscord } from './discord.mjs';
@@ -23,11 +26,13 @@ import { addStats, readStats, recordText } from './stats.mjs';
 import { listSkills, readSkill, removeSkill, saveSkill } from './skills.mjs';
 import { forecast, openRates, readCosts } from './forecast.mjs';
 import { openTemplates } from './templates.mjs';
+import { openRules, withRules } from './rules.mjs';
+import { openUpdate } from './update.mjs';
 import { orchestrate, clean, undoMerge, nextStep, readRun, newRunId, isRunId, defaultHome } from './orchestrate.mjs';
 
 const samePath = (a, b) => { const p = (x) => { const r = path.resolve(String(x)); return process.platform === 'win32' ? r.toLowerCase() : r; }; return p(a) === p(b); };
 const WEB = path.join(import.meta.dirname, '..', 'web');
-const FILES = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/worker.js': ['worker.js', 'text/javascript'], '/logos.js': ['logos.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/icon.svg': ['icon.svg', 'image/svg+xml'] };
+const FILES = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/worker.js': ['worker.js', 'text/javascript'], '/logos.js': ['logos.js', 'text/javascript'], '/replay.js': ['replay.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/icon.svg': ['icon.svg', 'image/svg+xml'] };
 const ENDED = ['planned', 'declined', 'failed', 'conflict', 'kept', 'merged', 'stopped', 'interrupted', 'undone', 'reported'];
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
@@ -47,7 +52,7 @@ export async function checkAgents(defs, home = defaultHome()) {
 }
 
 /** The local web app. Listens only on this computer. */
-export function createApp({ home = defaultHome(), agents: getAgents = checkAgents, openSignIn = openWindow, openCommand = openTerminal, tunnel, openConfig = openFile, gh = findGh(), userHome, discord: discordOptions } = {}) {
+export function createApp({ home = defaultHome(), agents: getAgents = checkAgents, openSignIn = openWindow, openCommand = openTerminal, tunnel, openConfig = openFile, gh = findGh(), userHome, discord: discordOptions, onRestart, update = openUpdate({ home }) } = {}) {
   let closing = false;
   const active = new Map(); // runId -> { root, stop, answers, listeners, control }
   const defs = () => readConfig(home).agents;
@@ -66,7 +71,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
   const runsDir = path.join(home, 'runs');
   const accounts = openAccounts(home), side = openSide(runsDir);
   accounts.sweep();
-  const queue = openQueue(home), uploads = openUploads(home), schedule = openSchedule(home), memory = openMemory(home), templates = openTemplates(home), rates = openRates(home), discord = openDiscord(home, discordOptions);
+  const queue = openQueue(home), uploads = openUploads(home), schedule = openSchedule(home), memory = openMemory(home), templates = openTemplates(home), rules = openRules(home), rates = openRates(home), discord = openDiscord(home, { onAnswer: (...a) => answerAsk(...a), ...discordOptions });
   uploads.sweep(new Set([...queue.list(), ...schedule.list()].flatMap((q) => q.files ?? [])));
   let checkedFor, lastLook = 0;
   const checked = new Map(); // account id -> { at, status, busy }
@@ -130,8 +135,8 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     // Runs from before agents could be chosen used Claude and Codex, the only ones they have settings for.
     agents: Array.isArray(b.agents) ? b.agents.map(String).filter((x) => defOf(x)) : b.accounts ? Object.keys(b.accounts).filter((x) => defOf(x)) : undefined,
     planner: defOf(b.planner) ? b.planner : undefined, test: text(b.test), setup: text(b.setup),
-    review: Boolean(b.review), fix: Boolean(b.fix), auto: Boolean(b.auto), compare: Boolean(b.compare), supervise: Boolean(b.supervise) && !b.compare, findTests: b.findTests !== false, maxTokens: Math.max(0, Math.min(1e10, Math.round(Number(b.maxTokens) || 0))), autoMerge: Boolean(b.autoMerge),
-    askFirst: b.askFirst !== false, pictures: b.pictures !== false, autoSwitch: b.autoSwitch !== false, security: b.security !== false, circles: b.circles !== false, changeAgent: b.changeAgent !== false, preview: b.preview !== false, explain: b.question === true && b.explain === true, question: b.question === true,
+    review: Boolean(b.review), fix: Boolean(b.fix), auto: Boolean(b.auto), compare: Boolean(b.compare), supervise: Boolean(b.supervise) && !b.compare, findTests: b.findTests !== false, maxTokens: Math.max(0, Math.min(1e10, Math.round(Number(b.maxTokens) || 0))), partTokens: b.partTokens === undefined ? 1e7 : Math.max(0, Math.min(1e10, Math.round(Number(b.partTokens) || 0))), autoMerge: Boolean(b.autoMerge),
+    askFirst: b.askFirst !== false, pictures: b.pictures !== false, autoSwitch: b.autoSwitch !== false, security: b.security !== false, circles: b.circles !== false, changeAgent: b.changeAgent !== false, learn: b.learn !== false, critic: b.critic === true, duel: b.duel === true, preview: b.preview !== false, explain: b.question === true && b.explain === true, question: b.question === true,
     issue: Number.isInteger(b.issue?.number) && b.issue.number > 0 ? { number: b.issue.number } : undefined,
     skills: (Array.isArray(b.skills) ? b.skills : []).map(String).slice(0, 50), autoSkills: Boolean(b.autoSkills),
   });
@@ -173,26 +178,29 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
   }
   function startNext(root) {
     const next = queue.list().find((q) => q.root === root && !q.problem);
-    if (next && !closing) startQueued(queue.take(next.id)).catch((e) => { if (!(e instanceof UserError)) console.error(e); });
+    if (next && !closing && !restarting) startQueued(queue.take(next.id)).catch((e) => { if (!(e instanceof UserError)) console.error(e); });
   }
   /** Earlier choices, with the models the user has picked anew. */
   const withModels = (o, models) => cleanOptions({ ...o, models: { ...o.models, ...models } });
-  async function resume(id, models, permissions) {
+  async function resume(id, models, permissions, unattended = false) {
     const r = readRun(id, home);
     if (active.has(id) || !nextStep(r, summary(id).status)) throw new UserError('This task cannot be continued.');
-    return launch({ id, task: r.task, folder: r.root, options: withModels(permissions && typeof permissions === 'object' ? { ...r.options, permissions: { ...r.options.permissions, ...permissions } } : r.options, models), resume: true });
+    return launch({ id, task: r.task, folder: r.root, options: withModels(permissions && typeof permissions === 'object' ? { ...r.options, permissions: { ...r.options.permissions, ...permissions } } : r.options, models), resume: true, unattended });
   }
 
-  async function launch({ id, task, folder: input, options, parent, stage, agreed, files = [], resume: again = false, unattended = false }) {
+  async function launch({ id, task, folder: input, options, parent, stage, agreed, files = [], resume: again = false, unattended = false, night: atNight = false }) {
+    if (restarting) throw new UserError('Orchestrator is about to start again with the new version. Try again in a moment.');
     const folder = await inspectFolder(input);
     // A question only reads, so it does not have to wait for a task, and no task waits for it.
     const mayStart = () => { if (!options.question) free(folder.root); };
     mayStart();
+    const given = rules.get(folder.root);
     const { author } = readConfig(home);
     let a = known();
     if (!a || (options.agents ?? defs().map((d) => d.id)).some((x) => !a[x]?.ok)) a = await refreshAgents();
     const team = defs().filter((d) => (options.agents ? options.agents.includes(d.id) : a[d.id].ok)).map((d) => ({ ...d, permissions: levelOf(d, options.permissions?.[d.id]) }));
     if (!team.length) throw new UserError(options.agents ? 'Choose at least one agent.' : 'No agent is ready. Open Agents to see what is missing.');
+    withRules(team, given, options.question); // says now what would not be allowed
     const missing = team.filter((d) => !a[d.id].command);
     if (missing.length) throw new UserError(`${missing.map((d) => `${d.name}: ${a[d.id].problem}.`).join(' ')} Leave it out of this task, or install it.`);
     const chosen = Object.fromEntries(team.map((d) => { const k = accounts.get(options.accounts[d.id]); return [d.id, { id: k.id, name: k.name, env: accounts.env(k.id) }]; }));
@@ -215,8 +223,9 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     }
     mayStart();
     const stopper = new AbortController();
-    const toDiscord = discord.follow(task, { nameOf: (x) => defOf(x)?.name ?? x, past: again ? history(id) : [], unattended });
-    const run = { root: folder.root, question: options.question, parent, accounts: team.map((d) => chosen[d.id].id), team: team.map((d) => d.id), answers: new Map(), listeners: new Set(), control: {} };
+    const toDiscord = discord.follow(id, task, { nameOf: (x) => defOf(x)?.name ?? x, past: again ? history(id) : [], unattended });
+    const run = { root: folder.root, question: options.question, unattended, parent, accounts: team.map((d) => chosen[d.id].id), team: team.map((d) => d.id), answers: new Map(), listeners: new Set(), control: {} };
+    run.control.left = () => { run.left = true; run.stop(); };
     run.stop = () => { stopper.abort(); for (const q of run.answers.values()) q.resolve(false); };
     // How full each plan is now, when that is known, to learn afterwards what a task takes.
     const plans = run.accounts.map((k) => ({ k, before: checked.get(k)?.status?.windows })), took = new Map();
@@ -227,12 +236,13 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     run.finished = orchestrate({
       runId: id, task, repo: folder.root, home, userHome, agreed, parent, stage, resume: again, options: { ...options, agents: run.team }, signal: stopper.signal, control: run.control,
       agents: team, author, bins: Object.fromEntries(team.map((d) => [d.id, a[d.id].command])),
-      planner: options.planner, test: options.test, setup: options.setup, review: options.review, fix: options.fix, yes: (options.auto || unattended) && !options.issue, compare: options.compare, supervise: options.supervise, autoMerge: options.autoMerge && !options.issue, findTests: options.findTests, maxTokens: options.maxTokens, record: recordText(allStats(), run.team), files: uploads.find(files),
-      skills: { chosen: options.skills, auto: options.autoSkills }, mayAsk: options.askFirst && !unattended, pictures: options.pictures, autoSwitch: options.autoSwitch !== false, security: options.security !== false, circles: options.circles !== false, changeAgent: options.changeAgent !== false, preview: options.preview !== false, explain: options.explain, question: options.question, issue: options.issue, modelChoices, accounts: chosen, models, efforts: options.efforts,
+      planner: options.planner, test: options.test, setup: options.setup, review: options.review, fix: options.fix, yes: (options.auto || unattended) && !options.issue, compare: options.compare, supervise: options.supervise, autoMerge: options.autoMerge && !options.issue, findTests: options.findTests, maxTokens: options.maxTokens, partTokens: unattended ? 0 : options.partTokens, record: recordText(allStats(), run.team), files: uploads.find(files),
+      skills: { chosen: options.skills, auto: options.autoSkills }, mayAsk: options.askFirst && !unattended, pictures: options.pictures, autoSwitch: options.autoSwitch !== false, security: options.security !== false, circles: options.circles !== false, changeAgent: options.changeAgent !== false, critic: options.critic, duel: options.duel, preview: options.preview !== false, explain: options.explain, question: options.question, issue: options.issue, modelChoices, accounts: chosen, models, efforts: options.efforts,
       // Nobody is there for a scheduled task, so every question gets the careful answer: no.
       // Only an agent that goes in circles is replaced, once, because the others may well finish its part.
-      ask: unattended ? async (kind, _, e) => (kind === 'stuck' && e.times === 1 && e.others.length ? { to: e.others[0] } : false) : (kind, askId) => new Promise((resolve) => { run.answers.set(askId, { kind, resolve }); }),
-      emit: (event) => { begun(); toDiscord(event); if (event.type === 'usage' && chosen[event.agent]) took.set(chosen[event.agent].id, (took.get(chosen[event.agent].id) ?? 0) + (event.input ?? 0) + (event.output ?? 0)); for (const send of run.listeners) send(event); },
+      // At night there is time to wait for a limit that resets before the morning.
+      ask: unattended ? async (kind, _, e) => (atNight && kind === 'limit' && e.resetsAt > Date.now() && e.resetsAt < Date.now() + 6 * 3600000 ? 'wait' : kind === 'stuck' && e.times === 1 && e.others.length ? { to: e.others[0] } : false) : (kind, askId) => new Promise((resolve) => { run.answers.set(askId, { kind, resolve }); }),
+      emit: (event) => { begun(); toDiscord(event); if (event.type === 'answer') run.answers.delete(event.id); /* also when it was taken back */ if (event.type === 'usage' && chosen[event.agent]) took.set(chosen[event.agent].id, (took.get(chosen[event.agent].id) ?? 0) + (event.input ?? 0) + (event.output ?? 0)); for (const send of run.listeners) send(event); },
     }).then((r) => { result = r; }).catch((e) => { problem = e; }).finally(async () => {
       begun();
       active.delete(id);
@@ -242,18 +252,77 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
       const already = () => queue.list().some((q) => q.parent === id && q.stage) || listRuns().some((r) => r.parent === id && r.stage);
       const next = result?.status === 'merged' && !closing && !already() && nextStage(result.plan, readRun(id, home).stage, taskOf(readRun(id, home)));
       let started = false;
-      if (next) {
+      if (next && restarting) queue.add({ task: next.task, root: run.root, options: { ...options, agents: run.team }, parent: id, stage: next.stage });
+      else if (next) {
         const item = { task: next.task, root: run.root, options: { ...options, agents: run.team }, parent: id, stage: next.stage };
         await launch({ id: newRunId(), folder: run.root, unattended, ...item }).then(() => { started = true; }, (e) => { queue.putBack(queue.take(queue.add(item).id), e.message); });
       }
       for (const send of run.listeners) send(null);
       if (!started && !run.question) startNext(run.root);
+      night.tick().catch((e) => console.error(e));
+      learnFrom(id, result?.status);
       const noting = closing ? null : Promise.all(plans.filter((p) => p.before?.length && took.get(p.k)).map(async ({ k, before }) => { try { await checkOne(k); rates.note(k, before, checked.get(k)?.status?.windows, took.get(k)); } catch { /* the account is gone */ } })).finally(() => pending.delete(noting));
       if (noting) { pending.add(noting); await noting; }
     });
     await started; // now its files exist, so the page can open it
     if (problem) throw problem;
     return { id };
+  }
+
+  const ideas = openIdeas(home), thinking = new AbortController();
+  /** After a task with trouble, one agent looks for what would have prevented it. The user decides what becomes of that. */
+  function learnFrom(id, status) {
+    const r = ['merged', 'kept', 'reported'].includes(status) && !closing && !restarting ? readRun(id, home) : null, options = r?.options ?? {};
+    // What a stranger wrote in an issue must not reach later tasks.
+    if (!r || options.learn === false || options.question || options.issue || ideas.list().some((x) => x.run === id)) return;
+    const events = history(id), trouble = troubleIn(events), def = defs().find((d) => d.id === (r.boss ?? events.find((e) => e.type === 'run')?.planner));
+    if (!trouble.length || !def || !canPlan(def) || !known()?.[def.id]?.ok) return;
+    const k = accounts.get(options.accounts?.[def.id] ?? `${def.id}-main`), model = options.models?.[def.id], workDir = path.join(runsDir, id, 'side');
+    fs.mkdirSync(workDir, { recursive: true });
+    const job = callAgent(def, { command: known()[def.id].command, env: accounts.env(k.id), model: model === 'auto' ? undefined : model, cwd: r.root, schema: LEARN_SCHEMA, workDir, name: 'learn', timeoutMs: 10 * 60000, idleMs: 5 * 60000, signal: thinking.signal,
+      prompt: learnPrompt({ task: taskOf(r), trouble, notes: memory.list(r.root).map((l) => l.text), rules: rules.get(r.root), skills: listSkills({ home, userHome, agents: defs() }).filter((s) => s.from === 'Yours').map((s) => s.name) }) })
+      .then((a) => { if (a.ok && fs.existsSync(path.join(runsDir, id))) ideas.add(id, r.root, a.data.ideas); }).catch((e) => console.error(e)).finally(() => pending.delete(job));
+    pending.add(job);
+  }
+  function takeIdea(id, text) {
+    const x = ideas.find(id), words = String(text ?? x.text).trim() || x.text;
+    if (x.kind === 'note') memory.add(x.root, words, 'you');
+    else if (x.kind === 'rule') { const now = rules.get(x.root); rules.set(x.root, { ...now, words: [now.words, words.replace(/\s+/g, ' ')].filter(Boolean).join('\n') }); } else newSkill({ name: x.title, description: x.why || x.title, text: words });
+    ideas.remove(id);
+  }
+  /** One of the user's own skills, under a name that is still free. */
+  function newSkill(s) {
+    for (let n = 1; ; n++) try { return saveSkill(home, { ...s, name: n === 1 ? s.name : `${s.name} ${n}` }); } catch (e) { if (n > 20 || !/already have/.test(e.message)) throw e; }
+  }
+
+  const tokensOf = (id) => history(id).reduce((n, e) => n + (e.type === 'usage' ? (e.input ?? 0) + (e.output ?? 0) : 0), 0);
+  const night = openNight(home, {
+    ready: (root) => !closing && !restarting && ![...active.values()].some((r) => r.root === root && !r.question),
+    look: (id) => { try { const s = summary(id); return { live: s.live || restarting, status: s.status, tokens: s.live ? 0 : tokensOf(id) }; } catch { return null; } },
+    goOn: (id) => resume(id, undefined, undefined, true),
+    halt: (id) => active.get(id)?.stop(),
+    async start({ task, root, options }, left) {
+      const f = await inspectFolder(root);
+      if (f.state !== 'ready') throw new UserError(f.state === 'unsaved' ? 'Skipped, because the project had unsaved changes.' : 'Skipped, because the project has no git yet. Run one task in it first.');
+      return (await launch({ id: newRunId(), task, folder: root, options: cleanOptions({ ...options, maxTokens: left }), unattended: true, night: true })).id;
+    },
+    ended: (n) => discord.night(n),
+  });
+
+  function exportRecipe(b) {
+    const t = templates.list().find((x) => x.id === b.template);
+    if (!t) throw new UserError('Choose a template first.');
+    const root = text(b.folder), own = listSkills({ home, userHome, agents: defs() }).filter((s) => s.from === 'Yours' && (t.options?.skills ?? []).includes(s.id));
+    return cleanRecipe({ orchestrator: 1, name: t.name, about: b.about, task: t.task, options: t.options, rules: root && b.rules === true ? rules.get(root) : undefined, notes: root && b.notes === true ? memory.list(root).map((l) => l.text) : [],
+      skills: own.map((s) => { const k = readSkill(home, path.basename(s.dir)); return { name: k.name, description: k.description, text: k.text }; }) });
+  }
+  async function importRecipe(b) {
+    const r = readRecipe(b.text), root = text(b.folder) && (await inspectFolder(text(b.folder))).root;
+    const skills = r.skills.map((s) => newSkill(s).id);
+    templates.add(r.name, r.task, cleanOptions({ ...r.options, skills }));
+    if (root && b.rules === true) rules.set(root, stricter(rules.get(root), r.rules));
+    if (root && b.notes === true) for (const n of r.notes) memory.add(root, n, 'you');
+    return { name: r.name };
   }
 
   const counted = new Map(); // run id -> { stamp, stats }
@@ -281,7 +350,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
   /** Start what is due. A time that passed while Orchestrator was closed counts once. */
   let looking = false;
   async function runDue() {
-    if (looking || closing) return;
+    if (looking || closing || restarting) return;
     looking = true;
     try {
       for (const s of schedule.list().filter((x) => !x.paused && x.next <= Date.now())) {
@@ -296,7 +365,41 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
       }
     } finally { looking = false; }
   }
-  const clock = setInterval(() => runDue().catch((e) => console.error(e)), 20000);
+  /* Starting again with new files, without losing a task that works. */
+  const noteFile = path.join(home, 'restart.json');
+  let restarting = null, fetching = null; // { now }; the download that is going on
+  async function restart(now) {
+    if (!onRestart) throw new UserError('Close Orchestrator and open it again to use the new version. Your tasks can be continued.');
+    if (restarting) { if (now) { restarting.now = true; for (const r of active.values()) r.stop(); } return; }
+    if (update.news?.()) await (fetching ??= update.fetch().finally(() => { fetching = null; }));
+    if (!(await update.works())) throw new UserError('The new version cannot start, so nothing was changed. Perhaps the update is not complete.');
+    if (restarting) return;
+    const goOn = [], mine = restarting = { now, goOn };
+    const working = [...active].map(([id, r]) => { if (now) r.stop(); else if (!r.question) r.control.leave?.(true); return r.finished.then(() => { if (!r.question && (r.left || restarting?.now) && summary(id).status === 'stopped') goOn.push({ id, unattended: r.unattended }); }); });
+    Promise.all(working).then(async () => {
+      if (restarting !== mine) { // called off, but somebody had stopped already
+        for (const x of goOn) if (!restarting) resume(x.id, undefined, undefined, x.unattended).catch((e) => console.error(e)); else if (!restarting.goOn.some((y) => y.id === x.id)) restarting.goOn.push(x);
+        return;
+      }
+      await new Promise((resolve) => { setTimeout(resolve, 300); }); // the page hears the answer first
+      fs.writeFileSync(noteFile, JSON.stringify({ at: Date.now(), runs: goOn }));
+      await onRestart();
+    }).catch((e) => { restarting = null; console.error(e); });
+  }
+  function stayOn() { if (!restarting || restarting.now) return; restarting = null; for (const r of active.values()) r.control.leave?.(false); }
+  /** Go on with what worked before the app started again. */
+  async function carryOn() {
+    let note;
+    try { note = JSON.parse(fs.readFileSync(noteFile, 'utf8')); } catch { return; }
+    fs.rmSync(noteFile, { force: true });
+    for (const x of note.runs ?? []) await resume(x.id, undefined, undefined, x.unattended).catch((e) => { if (!(e instanceof UserError)) console.error(e); }); // it can still be continued by hand
+    for (const root of new Set(queue.list().map((q) => q.root))) if (![...active.values()].some((r) => r.root === root && !r.question)) startNext(root);
+  }
+  // Only asks GitHub for the newest commit. "updates": false in the config switches it off.
+  const askGithub = () => { if (onRestart && !closing && readConfig(home).updates) update.check?.().catch(() => {}); };
+  const firstLook = setTimeout(askGithub, 3000), looks = setInterval(askGithub, 6 * 3600000);
+  firstLook.unref(); looks.unref();
+  const clock = setInterval(() => { runDue().catch((e) => console.error(e)); night.tick().catch((e) => console.error(e)); }, 20000);
   clock.unref();
   async function addSchedule(b) {
     const task = String(b.task ?? '').trim();
@@ -405,6 +508,25 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     return { text: r.stdout.slice(0, 400000), cut: r.stdout.length > 400000 };
   }
 
+  /** Give the user's answer to a question of a task. */
+  function answerAsk(id, n, body) {
+    const run = active.get(id);
+    if (!run) throw new UserError('This task is no longer running.');
+    const answer = run.answers.get(n);
+    if (!answer) throw new UserError('This question was already answered.');
+    let reply;
+    if (answer.kind === 'plan' && text(body.change)) reply = { change: text(body.change).slice(0, 4000) };
+    else if (answer.kind === 'plan' && body.yes === true && body.plan) {
+      const problems = planProblems(editedPlan({}, body.plan), run.team);
+      if (problems.length) throw new UserError(`This plan would not work: ${problems.join('; ')}.`);
+      reply = { plan: body.plan };
+    }
+    run.answers.delete(n);
+    if (answer.kind === 'merge' && Array.isArray(body.comments) && body.comments.length) reply = { comments: body.comments };
+    if (answer.kind === 'questions' && Array.isArray(body.answers)) reply = { answers: body.answers };
+    answer.resolve(reply ?? (answer.kind === 'rejected' ? (typeof body.to === 'string' ? { to: body.to } : ['again', 'use'].includes(body.choice) && body.choice) : answer.kind === 'pick' ? String(body.pick ?? '') || false : answer.kind === 'limit' && (['other', 'wait'].includes(body.choice) || typeof body.to === 'string') || ['unfinished', 'stuck'].includes(answer.kind) && (body.choice === 'again' || typeof body.to === 'string') ? (body.to ? { to: body.to } : body.choice) : body.yes === true));
+  }
+
   /** `session` is set for a device outside this computer, which may do less. */
   async function route(req, res, url, session) {
     const [, api, area, id, action, more] = url.pathname.split('/');
@@ -418,10 +540,10 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
         if (a && Date.now() - lastLook > 15000 && defs().some((d) => !a[d.id]?.ok)) { lastLook = Date.now(); refreshAgents().catch((e) => console.error(e)); } // perhaps the user has fixed it since
         const runs = listRuns(), { problems } = readConfig(home);
         return {
-          outside: session ? true : undefined, now: Date.now(),
+          outside: session ? true : undefined, now: Date.now(), version: update.version, update: update.ready() || update.news?.() || restarting ? { changes: update.news?.()?.changes, count: update.news?.()?.count, fetching: fetching ? true : undefined, can: Boolean(onRestart), waiting: Boolean(restarting), now: Boolean(restarting?.now) } : undefined,
           agents: defs().map((d) => ({ id: d.id, name: d.name, color: d.color, canPlan: canPlan(d), hasAccounts: hasAccounts(d), level: levelOf(d), levels: levelsOf(d), choices: levelsOf(d, true), ok: Boolean(a?.[d.id]?.ok), version: a?.[d.id]?.version, problem: a ? a[d.id]?.problem : undefined, checking: !a })),
           queue: queue.list().map((q) => ({ id: q.id, task: q.task, root: q.root, problem: q.problem })),
-          problems, runs, projects: [...new Set(runs.map((r) => r.root))].slice(0, 6),
+          ideas: session ? undefined : ideas.list().map((x) => x.run), night: ['planned', 'working'].includes(night.view()?.state) || undefined, problems, runs, projects: [...new Set(runs.map((r) => r.root))].slice(0, 6),
         };
       }
       if (area === 'stats') return allStats();
@@ -445,6 +567,9 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
       if (area === 'runs' && isRunId(id ?? '') && action === 'events') { readRun(id, home); stream(req, res, id); return undefined; }
       if (area === 'remote') return remote.view();
       if (area === 'discord') return discord.view();
+      if (area === 'ideas') return { ideas: ideas.list() };
+      if (area === 'night') return { night: night.view(), now: Date.now() };
+      if (area === 'rules') return rules.get((await inspectFolder(url.searchParams.get('folder') || '.')).root);
       if (area === 'runs' && isRunId(id ?? '') && action === 'log') return logSince(id, Number(url.searchParams.get('after')) || 0);
       if (area === 'runs' && isRunId(id ?? '') && action === 'pictures') {
         if (!PICTURE.test(more ?? '')) return null;
@@ -453,6 +578,10 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
         res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'private, max-age=86400' });
         res.end(fs.readFileSync(file));
         return undefined;
+      }
+      if (area === 'runs' && isRunId(id ?? '') && action === 'elements') {
+        if (!PICTURE.test(more ?? '')) return null;
+        try { return { parts: JSON.parse(fs.readFileSync(path.join(runsDir, id, 'pictures', `${more}.json`), 'utf8')) }; } catch { return { parts: [] }; } // a picture from before
       }
       if (area === 'runs' && isRunId(id ?? '') && action === 'forecast') return forecastFor(id, (url.searchParams.get('parts') ?? '').split(',').filter(Boolean));
       if (area === 'runs' && isRunId(id ?? '') && action === 'side') { readRun(id, home); return side.list(id); }
@@ -472,9 +601,24 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
       if (id === 'on') await remote.start(); else if (id === 'off') await remote.stop(); else if (id === 'code') remote.newCode(); else if (id === 'devices' && action) remote.drop(action); else return null;
       return remote.view();
     }
+    if (req.method === 'POST' && area === 'ideas') { const body = await read(); if (action === 'take') takeIdea(id, body.text); else if (action === 'drop') ideas.remove(id); else return null; return {}; }
+    if (req.method === 'POST' && area === 'night') {
+      const body = await read();
+      if (id === 'stop') { const now = night.stop(); active.get(now)?.stop(); return {}; }
+      if (id === 'clear') { night.clear(); return {}; }
+      if (id) return null;
+      const { root } = await inspectFolder(String(body.folder ?? '').trim() || '.');
+      night.plan({ jobs: body.jobs, root, options: { ...cleanOptions({ ...body, compare: false, question: false, issue: undefined }) }, budget: Number(body.budget), at: atClock(body.at) });
+      night.tick().catch((e) => console.error(e));
+      return {};
+    }
+    if (req.method === 'POST' && area === 'recipes') { const body = await read(2000000); if (id === 'export') return exportRecipe(body); if (id === 'look') return readRecipe(body.text); if (id === 'import') return importRecipe(body); return null; }
+    if (req.method === 'POST' && area === 'restart') { const body = await read(); if (id === 'cancel') stayOn(); else await restart(body.now === true); return {}; }
+    if (req.method === 'POST' && area === 'rules') { const body = await read(), { root } = await inspectFolder(String(body.folder ?? '').trim() || '.'); rules.set(root, body); return rules.get(root); }
     if (req.method === 'POST' && area === 'discord') { // its address is as good as a password, so it never leaves this computer again
       const body = await read();
-      if (id === 'connect') await discord.connect(body.url, body.level); else if (id === 'level') discord.setLevel(body.level); else if (id === 'test') await discord.test(); else if (id === 'off') discord.disconnect(); else return null;
+      if (id === 'find') return discord.findBot(body.token);
+      if (id === 'connect') await discord.connect(body.url, body.level); else if (id === 'bot') await discord.connectBot(body.token, body.channel, body.level); else if (id === 'level') discord.setLevel(body.level); else if (id === 'test') await discord.test(); else if (id === 'off') discord.disconnect(); else return null;
       return discord.view();
     }
     if (req.method === 'POST' && area === 'memory') {
@@ -570,24 +714,18 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
       if (action === 'try') return tryOut(id, body.command);
       if (action === 'github') return sendToGithub(id, body);
       if (!run) throw new UserError('This task is no longer running.');
-      if (action === 'handover') { run.control.handOver(String(body.lane), String(body.to)); return {}; }
+      if (action === 'handover') {
+        const to = String(body.to), model = body.model === undefined ? undefined : text(body.model) ?? '';
+        if (model && !MODEL_NAME.test(model)) throw new UserError(`"${model}" is not a model name.`);
+        const efforts = checked.get(run.accounts[run.team.indexOf(to)])?.status?.models?.find((m) => m.id === model)?.efforts;
+        run.control.handOver(String(body.lane), to, model === undefined ? undefined : { model, efforts, rest: body.rest === true });
+        return {};
+      }
       if (action === 'message') { run.control.message(body.lane, body.text); return {}; }
       if (action === 'stop') { run.stop(); return {}; }
       if (action === 'early') { if (!run.control.mergeEarly) throw new UserError('No part is finished yet.'); return run.control.mergeEarly(body.sure === true); }
       if (action === 'answer') {
-        const answer = run.answers.get(body.ask);
-        if (!answer) throw new UserError('This question was already answered.');
-        let reply;
-        if (answer.kind === 'plan' && text(body.change)) reply = { change: text(body.change).slice(0, 4000) };
-        else if (answer.kind === 'plan' && body.yes === true && body.plan) {
-          const problems = planProblems(editedPlan({}, body.plan), run.team);
-          if (problems.length) throw new UserError(`This plan would not work: ${problems.join('; ')}.`);
-          reply = { plan: body.plan };
-        }
-        run.answers.delete(body.ask);
-        if (answer.kind === 'merge' && Array.isArray(body.comments) && body.comments.length) reply = { comments: body.comments };
-        if (answer.kind === 'questions' && Array.isArray(body.answers)) reply = { answers: body.answers };
-        answer.resolve(reply ?? (answer.kind === 'rejected' ? (typeof body.to === 'string' ? { to: body.to } : ['again', 'use'].includes(body.choice) && body.choice) : answer.kind === 'pick' ? String(body.pick ?? '') || false : answer.kind === 'limit' && (['other', 'wait'].includes(body.choice) || typeof body.to === 'string') || ['unfinished', 'stuck'].includes(answer.kind) && (body.choice === 'again' || typeof body.to === 'string') ? (body.to ? { to: body.to } : body.choice) : body.yes === true));
+        answerAsk(id, body.ask, body);
         return {};
       }
     }
@@ -595,7 +733,8 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
   }
 
   const answerWith = (res, code, data) => { res.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(data)); };
-  const sendFile = (res, file) => { res.writeHead(200, { 'Content-Type': `${file[1]}; charset=utf-8`, 'Cache-Control': 'no-cache' }); res.end(fs.readFileSync(path.join(WEB, file[0]))); };
+  const pages = new Map([...new Set([...Object.values(FILES), ['login.html'], ['login.js']].map(([f]) => f))].map((f) => [f, fs.readFileSync(path.join(WEB, f))]));
+  const sendFile = (res, file) => { res.writeHead(200, { 'Content-Type': `${file[1]}; charset=utf-8`, 'Cache-Control': 'no-cache' }); res.end(pages.get(file[0])); };
   const fail = (res, e) => {
     if (!(e instanceof UserError)) console.error(e);
     if (!res.headersSent) answerWith(res, e instanceof UserError ? 400 : 500, { error: e.message }); else res.end();
@@ -607,7 +746,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
   const LOGIN = { '/': ['login.html', 'text/html'], '/login.js': ['login.js', 'text/javascript'], '/style.css': FILES['/style.css'], '/icon.svg': FILES['/icon.svg'] };
   const remote = openRemote({
     tunnel,
-    loginFiles: (p) => { const f = Object.hasOwn(LOGIN, p) && LOGIN[p]; return f && { type: f[1], body: fs.readFileSync(path.join(WEB, f[0])) }; },
+    loginFiles: (p) => { const f = Object.hasOwn(LOGIN, p) && LOGIN[p]; return f && { type: f[1], body: pages.get(f[0]) }; },
     async handle(req, res, url, session) {
       try {
         const file = req.method === 'GET' && Object.hasOwn(FILES, url.pathname) && FILES[url.pathname];
@@ -635,7 +774,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
       await respond(req, res, url);
     } catch (e) { fail(res, e); }
   });
-  return { server, active, close: () => { closing = true; clearInterval(clock); side.stopAll(); return Promise.all([remote.stop(), discord.close(), ...pending]); } };
+  return { server, active, carryOn, close: () => { closing = true; clearInterval(clock); clearTimeout(firstLook); clearInterval(looks); side.stopAll(); thinking.abort(); return Promise.all([remote.stop(), discord.close(), ...pending]); } };
 }
 
 async function readBody(req, max = 200000) {

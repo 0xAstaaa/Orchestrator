@@ -145,7 +145,7 @@ describe('from outside', { concurrency: false }, () => {
 });
 
 it('refuses what it does not know', () => {
-  assert.ok(mayAsk('GET', 'state') && mayAsk('POST', 'runs') && mayAsk('POST', 'runs', 'x', 'answer') && mayAsk('POST', 'runs', 'x', 'early') && mayAsk('GET', 'templates') && !mayAsk('GET', 'discord') && !mayAsk('POST', 'discord', 'connect') && mayAsk('GET', 'checks') && mayAsk('GET', 'runs', 'x', 'forecast') && !mayAsk('POST', 'templates'));
+  assert.ok(mayAsk('GET', 'state') && mayAsk('POST', 'runs') && mayAsk('POST', 'runs', 'x', 'answer') && mayAsk('POST', 'runs', 'x', 'early') && mayAsk('GET', 'templates') && !mayAsk('GET', 'discord') && !mayAsk('GET', 'rules') && mayAsk('GET', 'night') && !mayAsk('POST', 'night') && !mayAsk('GET', 'ideas') && !mayAsk('POST', 'recipes', 'import') && !mayAsk('POST', 'rules') && !mayAsk('POST', 'restart') && !mayAsk('POST', 'discord', 'connect') && mayAsk('GET', 'checks') && mayAsk('GET', 'runs', 'x', 'forecast') && !mayAsk('POST', 'templates'));
   for (const a of [['GET', 'remote'], ['GET', 'config'], ['GET', 'folders'], ['GET', 'new-thing'], ['GET', 'runs', 'x', 'events'], ['POST', 'remote', 'code'], ['POST', 'accounts'], ['POST', 'skills'], ['POST', 'schedule'], ['POST', 'runs', 'x', 'try'], ['DELETE', 'runs', 'x']]) assert.ok(!mayAsk(...a), a.join(' '));
   assert.deepEqual(withoutPower({ task: 't', test: 'x', setup: 'x', permissions: {}, plan: { test_command: 'x', page_url: 'x', subtasks: [] } }), { task: 't', plan: { subtasks: [] } });
   assert.deepEqual(withoutPower(null), {});

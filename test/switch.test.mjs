@@ -68,7 +68,7 @@ describe('changing the agent by itself', { concurrency: 3 }, () => {
   });
   it('changes a planner and a supervisor that are flagged', async (t) => {
     const x = setup(t), r = await x.go(one('WRITE a.txt A\nSAY FLAGPLAN claude'), on);
-    assert.deepEqual([r.status, moves(x)], ['merged', [['plan', 'claude', 'flagged', 'codex']]]);
+    assert.deepEqual([r.status, moves(x)], ['merged', [['plan', 'claude', 'flagged', 'codex'], ['supervisor', undefined, '', 'codex']]]); // the planner's column goes along
     const y = setup(t), s = await y.go(one('WRITE a.txt A\nSAY FLAGBOSS claude'), { ...on, supervise: true });
     assert.deepEqual([s.status, moves(y)], ['merged', [['supervisor', 'claude', 'flagged', 'codex']]]);
     assert.equal(readRun(s.runId, y.home).boss, 'codex');

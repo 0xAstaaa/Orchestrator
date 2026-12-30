@@ -190,7 +190,7 @@ main { min-width: 0; min-height: 0; margin: 0.5rem 0.5rem 0.5rem 0; border-radiu
 .lanes { flex: 1 1 0; display: flex; min-height: 0; overflow-x: auto; }
 .lane { flex: 1 0 22rem; display: flex; flex-direction: column; min-width: 0; position: relative; contain: strict; content-visibility: auto; }
 .lane + .lane { border-left: 1px solid var(--line); }
-.lane-head { contain: layout style; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.5rem; padding: 0.875rem 1.25rem; border-bottom: 1px solid var(--line); }
+.lane-head { position: relative; z-index: 2; contain: layout style; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.5rem; padding: 0.875rem 1.25rem; border-bottom: 1px solid var(--line); }
 .lane-title { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0.75rem; align-items: center; }
 .lane-title .mark { width: 2.25rem; height: 2.25rem; font-size: 0.875rem; border-radius: var(--r-small); }
 .now { display: flex; gap: 0.5rem; align-items: center; min-height: 1.5rem; }
@@ -339,6 +339,9 @@ dialog .row { justify-content: flex-end; }
 .choices { display: grid; grid-template-columns: 1fr 1fr; gap: 0.625rem; }
 .choices legend { padding: 0 0 0.375rem; font-size: 0.8125rem; font-weight: 600; }
 .choice { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.625rem; padding: 0.75rem; border: 1px solid var(--line); border-radius: var(--r-small); cursor: pointer; transition: border-color 0.15s var(--ease), background-color 0.15s var(--ease); }
+.choices.one { grid-template-columns: minmax(0, 1fr); gap: 0.5rem; }
+.choice.who { grid-template-columns: auto auto minmax(0, 1fr); align-items: center; padding: 0.5rem 0.75rem; }
+.choice.who input { margin: 0; }
 .choice:hover { border-color: var(--edge); }
 .choice:has(:checked) { border-color: var(--ink); background: var(--raised); }
 .choice:has(:focus-visible) { outline: 2px solid var(--ink); outline-offset: 2px; }
@@ -425,6 +428,13 @@ dialog.drawer[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); an
 .shot img { height: 7rem; width: 11.2rem; object-fit: cover; object-position: top; border: 1px solid var(--line); border-radius: var(--r-small); background: #fff; transition: border-color 0.15s; }
 .shot.narrow img { width: 3.75rem; }
 .shot:hover img { border-color: var(--ink); }
+.pointing[open] { grid-template-rows: auto minmax(0, 1fr) auto; }
+.pointer { position: relative; display: inline-block; cursor: crosshair; }
+.aim { position: absolute; pointer-events: none; outline: 2px solid #ff5c38; background: rgb(255 92 56 / 0.14); border-radius: 2px; }
+.point-say { display: grid; gap: 0.625rem; padding: 0.875rem 1.25rem; border-top: 1px solid var(--line); }
+.point-say[hidden] { display: none; }
+.point-say textarea { width: 100%; padding: 0.625rem 0.75rem; border: 1px solid var(--line); border-radius: var(--r-small); background: var(--panel); color: var(--ink); font: inherit; }
+.critique { margin: 0.75rem 0; }
 .shot-big { overflow: auto; padding: 1rem; text-align: center; }
 .shot-big img { max-width: 100%; border: 1px solid var(--line); background: #fff; }
 .facts .learned ul { display: grid; gap: 0.375rem; margin-top: 0.5rem; }
@@ -455,6 +465,21 @@ dialog.drawer[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); an
 
 /* Phone, and what is different from outside */
 .outside .here-only, body:not(.outside) .outside-only { display: none !important; }
+.phone textarea { width: 100%; min-height: 5.5rem; padding: 0.625rem 0.75rem; border: 1px solid var(--line); border-radius: var(--r-small); background: var(--panel); color: var(--ink); font: inherit; resize: vertical; }
+.film { width: min(72rem, calc(100vw - 2rem)); padding: 0; overflow: hidden; }
+.film canvas { display: block; width: 100%; aspect-ratio: 16 / 9; background: #151619; }
+.film .controls { display: flex; flex-wrap: wrap; gap: 0.625rem; align-items: center; padding: 0.75rem 1rem; }
+.film input[type=range] { flex: 1 1 12rem; accent-color: var(--ink); }
+input[type=file]::file-selector-button { min-height: var(--tall); margin-right: 0.75rem; padding: 0 1rem; border: 1px solid var(--line); border-radius: var(--r-small); background: var(--panel); color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; }
+.jobs { display: grid; gap: 0.5rem; }
+.job { display: grid; grid-template-columns: 1.5rem minmax(0, 1fr) auto; gap: 0.625rem; align-items: start; }
+.job > span { padding-top: 0.625rem; }
+.phone .job textarea { min-height: 2.75rem; }
+.idea { display: grid; gap: 0.5rem; padding: 0.875rem 1rem; border: 1px solid var(--line); border-radius: var(--r); }
+.ideas { display: grid; gap: 0.75rem; margin-bottom: 1.5rem; }
+.recipe { display: grid; gap: 0.75rem; }
+.update { display: grid; gap: 0.5rem; padding: 0.75rem; border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); font-size: 0.875rem; }
+.update .row { gap: 0.5rem; }
 .phone { display: grid; gap: 1.25rem; max-width: 52rem; }
 .phone-on { display: grid; grid-template-columns: 15rem minmax(0, 1fr); gap: 2rem; align-items: start; }
 .phone-on > div:last-child { display: grid; gap: 0.75rem; }

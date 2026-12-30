@@ -142,11 +142,14 @@ export async function reopenWorktree(root, dir, branch) {
 }
 
 /** Commit everything in an agent's copy. Returns the new commit, or null if nothing changed. */
-export async function commitAll(tree, message, author) {
-  // A replaced .git link could point git at settings that run programs.
+/** A replaced .git link could point git at settings that run programs. */
+export function checkLink(tree) {
   let link;
   try { link = fs.readFileSync(path.join(tree.dir, '.git'), 'utf8'); } catch { /* missing: handled below */ }
   if (link !== tree.link) throw new Error('the agent changed its .git link, so its work was not used');
+}
+export async function commitAll(tree, message, author) {
+  checkLink(tree);
   await git(tree.dir, 'add', '-A');
   // A merge that is being finished is saved even when it changes nothing.
   const merging = (await tryGit(tree.dir, 'rev-parse', '-q', '--verify', 'MERGE_HEAD')).code === 0;

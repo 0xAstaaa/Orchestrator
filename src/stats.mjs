@@ -7,7 +7,7 @@ export function readStats(events) {
   for (const e of events) {
     if (e.type === 'part') owner.set(e.sub.id, e.sub.agent);
     if (e.type === 'handover') owner.set(e.lane, e.agent);
-    if (e.type === 'lane' && !['working', 'skipped', 'idle'].includes(e.state)) ended.set(e.id, e.state);
+    if (e.type === 'lane' && !['working', 'skipped', 'idle', 'left'].includes(e.state)) ended.set(e.id, e.state);
     if (e.type === 'review' && e.state === 'done' && e.verdict !== 'failed' && !first.has(e.lane)) first.set(e.lane, e.verdict === 'good');
     if (e.type === 'usage') { const a = of(e.agent); a.ms += e.ms ?? 0; a.input += e.input ?? 0; a.output += e.output ?? 0; }
   }

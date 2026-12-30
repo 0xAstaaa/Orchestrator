@@ -14,6 +14,7 @@ import { nextStage } from '../src/plan.mjs';
 import { addStats, readStats, recordText } from '../src/stats.mjs';
 import { listSkills } from '../src/skills.mjs';
 import { killAll } from '../src/proc.mjs';
+import { AGAIN, newestCopy } from '../src/update.mjs';
 
 const CONFIG = readConfig(defaultHome());
 const nameOf = (id) => CONFIG.agents.find((a) => a.id === id)?.name ?? id;
@@ -182,6 +183,26 @@ function openBrowser(url) {
   spawn(cmd, args, { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
 }
 
+/** End connections in order. Cut off by the exit, a page could lose an answer that was already on its way. */
+async function hangUp(server) {
+  server.close();
+  server.closeIdleConnections();
+  await new Promise((resolve) => { setTimeout(resolve, 700); });
+  server.closeAllConnections(); // pages that follow a task never hang up by themselves
+  await new Promise((resolve) => { setTimeout(resolve, 100); });
+}
+
+/** Run the app, and run it again when it asks for that. */
+async function keep() {
+  for (let kept = 'first'; ; kept = 'again') {
+    const child = spawn(process.execPath, [path.join(newestCopy(defaultHome()), 'bin', 'orchestrate.mjs'), ...process.argv.slice(2)], { stdio: ['inherit', 'inherit', 'inherit', 'ipc'], env: { ...process.env, ORCH_KEPT: kept } });
+    // Ctrl+C reaches both. This one waits until the app has ended its agents.
+    for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) { process.removeAllListeners(s); process.on(s, () => { if (s !== 'SIGINT') child.kill(s); }); }
+    const code = await new Promise((resolve) => { child.on('error', () => resolve(1)); child.on('close', (c) => resolve(c ?? 0)); });
+    if (code !== AGAIN) return code;
+  }
+}
+
 async function main() {
   let parsed;
   const s = { type: 'string' }, b = { type: 'boolean' };
@@ -194,9 +215,17 @@ async function main() {
   if (!positionals.length) {
     const port = Number(v.port ?? 4317);
     if (!(Number.isInteger(port) && port > 0 && port < 65000)) throw new UserError('--port must be a number.');
-    const { url, already } = await listen(createApp(), port);
+    // The app runs in a program of its own, so it can start again with new files while this window stays.
+    const kept = process.env.ORCH_KEPT;
+    if (!kept) return keep();
+    delete process.env.ORCH_KEPT; // not for the programs started from here
+    const app = createApp({ onRestart: async () => { console.log('Starting again with the new version.'); await app.close(); await hangUp(app.server); process.exit(AGAIN); } });
+    process.on('disconnect', stop); // the window was closed
+    const { url, already } = await listen(app, port);
+    if (!already) app.carryOn().catch((e) => console.error(e));
     console.log(already ? `Orchestrator is already running at ${url}` : `Orchestrator is running at ${url}\nKeep this window open. Press Ctrl+C to stop it and any working agents.`);
-    if (!v['no-open']) openBrowser(url);
+    if (!v['no-open'] && kept !== 'again') openBrowser(url);
+    if (already) { process.off('disconnect', stop); process.disconnect?.(); }
     return already ? 0 : undefined;
   }
   if (positionals[0] === 'clean' && positionals.length === 2) { await clean(positionals[1]); console.log('Deleted.'); return 0; }

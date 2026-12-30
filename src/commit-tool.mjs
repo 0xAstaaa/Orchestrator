@@ -2,10 +2,11 @@
 // It runs outside the agent's sandbox, but can only commit the one copy named in its settings file.
 import fs from 'node:fs';
 import readline from 'node:readline';
-import { commitAll } from './git.mjs';
+import { checkLink, commitAll } from './git.mjs';
 import { takeMessages } from './inbox.mjs';
+import { restoreLocked } from './rules.mjs';
 
-const { tree, author, inbox } = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+const { tree, author, inbox, locked } = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
 const send = (id, body) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id, ...body })}\n`);
 const tool = {
   name: 'commit',
@@ -33,9 +34,11 @@ async function handle(m) {
   try {
     const subject = String(m.params.arguments?.subject ?? '').replace(/\s+/g, ' ').trim().slice(0, 100);
     if (!subject) return say('Give the commit a subject.', true);
+    checkLink(tree);
+    const back = await restoreLocked(tree.dir, locked);
     const hash = await commitAll(tree, `${subject}\n\n${String(m.params.arguments.description ?? '').trim()}`, author);
     const message = inbox ? takeMessages(inbox) : '';
-    say((hash ? `Committed as ${hash.slice(0, 8)}.` : 'There was nothing new to commit.') + (message && `\n\n${message}`));
+    say((hash ? `Committed as ${hash.slice(0, 8)}.` : 'There was nothing new to commit.') + (back.length ? `\nThe rules of this project do not allow changes to ${back.join(', ')}, so they were put back as they were.` : '') + (message && `\n\n${message}`));
   } catch (e) { say(e.message, true); }
 }
 readline.createInterface({ input: process.stdin }).on('line', (line) => {

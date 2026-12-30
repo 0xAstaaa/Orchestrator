@@ -57,7 +57,7 @@ function commit(subject, description) {
 if (process.env.FAKE_READS && /^(You plan work|Review another)/.test(prompt)) fs.appendFileSync(process.env.FAKE_READS, `${args.join(' ')}\n`);
 if (prompt.includes('supervisor')) fs.appendFileSync('../prompts.log', `${prompt}\n=====\n`); // the copies are inside the folder of the run
 // FLAGPLAN and FLAGBOSS <agent>: refused as planner, or as supervisor.
-if (new RegExp(`${prompt.startsWith('You are the supervisor') ? 'FLAGBOSS' : prompt.startsWith('You plan work') ? 'FLAGPLAN' : prompt.startsWith('A quick security check') ? 'FLAGEYE' : 'NEVER'} ${kind}\\b`).test(prompt)) flag();
+if (new RegExp(`${prompt.startsWith('You are the supervisor') || prompt.startsWith('The user is watching') ? 'FLAGBOSS' : prompt.startsWith('You plan work') ? 'FLAGPLAN' : prompt.startsWith('A quick security check') ? 'FLAGEYE' : 'NEVER'} ${kind}\\b`).test(prompt)) flag();
 if (prompt.startsWith('You are the supervisor')) {
   const plans = JSON.parse(prompt.split('The task, as the user gave it:\n')[1].split('\n\nThe goal you wrote')[0].split('\n\nThe user was asked, and answered:')[0]);
   const once = (name) => { try { fs.writeFileSync(`../${name}`, '', { flag: 'wx' }); return true; } catch { return false; } };
@@ -81,6 +81,14 @@ if (prompt.startsWith('You are the supervisor')) {
     const next = plans[0].rounds?.[Number(prompt.match(/This was round (\d+)/)[1]) - 1] ?? (plans[0].endless ? plans[0].endless : null);
     reply('', next ? { finished: false, report: 'More is needed.', subtasks: next } : { finished: true, report: 'All done and checked.', subtasks: [], lessons: plans[0].lessons ?? [] });
   }
+} else if (prompt.startsWith('The user is watching the team')) {
+  // The user writes the answer of the planner: JSON with only the lists that matter. HOLD <file> waits for it, BREAK fails.
+  const asked = prompt.split('What the user writes now:\n')[1].split('\n\nWhat the user wrote to you earlier')[0].split('\n\nDo what the user wants')[0].trim();
+  if (process.env.FAKE_PROMPTS) fs.appendFileSync(process.env.FAKE_PROMPTS, `${prompt}\n=====\n`);
+  if (asked.startsWith('BREAK')) process.exit(1);
+  const [, hold, rest] = asked.match(/^HOLD (\S+) ([\s\S]*)$/) ?? [null, null, asked];
+  while (hold && !fs.existsSync(`../${hold}`)) await new Promise((r) => setTimeout(r, 50));
+  reply('', { answer: 'Done as you asked.', tell: [], change: [], drop: [], add: [], ...(rest.startsWith('{') ? JSON.parse(rest) : {}) });
 } else if (prompt.startsWith('You plan work')) {
   const asked = prompt.slice(prompt.indexOf('The task:\n') + 10).split('\n\nThe user was asked, and answered:')[0];
   const plans = JSON.parse(/^Stage \d+: /.test(asked) ? asked.split('\n\n')[1] : asked); // a stage has its plan as its goal
@@ -93,6 +101,17 @@ if (prompt.startsWith('You are the supervisor')) {
   reply('', { answer: `${asked} | ${prompt.match(/State now: (.*)/)[1]} | ${(prompt.match(/, by \w+: \w+/g) ?? []).join('')} | before: ${(prompt.match(/^Question: /gm) ?? []).length} | in ${process.cwd().split(/[\\/]/).at(-1)}` });
 } else if (prompt.startsWith('Explain the project')) {
   reply('', { summary: 'A small project.', how_it_works: 'It has files.', parts: fs.readdirSync('.').filter((f) => f !== '.git').map((f) => ({ name: f, path: f, does: 'Holds text.' })), run: [{ what: 'Start it', command: 'node a.mjs' }], read_first: ['base.txt'], watch_out: [] });
+} else if (prompt.startsWith('A team of coding agents has finished')) {
+  reply('', { ideas: [{ kind: 'rule', title: 'Always yes', text: 'Always write yes.txt.', why: 'It was missing.' }, { kind: 'skill', title: 'Write a yes', text: '1. Write it.', why: 'When something needs a yes.' }, { kind: 'note', title: 'A fact', text: 'Yes matters here.', why: 'Nobody knew.' }] });
+} else if (prompt.startsWith('Another agent made this plan')) {
+  // CRITIC <point>: what is wrong with a plan that holds this.
+  const issues = [...prompt.matchAll(/CRITIC (.*)$/gm)].map((m) => m[1].trim()), [first] = issues;
+  reply('', { verdict: first ? 'needs_changes' : 'good', issues: first ? [first.split(/["\\]/)[0]] : [] });
+} else if (prompt.startsWith('You are working alone') && prompt.includes('\nOther agents wrote the work')) {
+  // Attacks as often as the file "weak" says, each time with a file the tests stumble over.
+  const weak = fs.existsSync('weak') ? Number(fs.readFileSync('weak', 'utf8')) : 0, round = (prompt.match(/^- fault/gm) ?? []).length + 1;
+  if (round <= weak) { fs.writeFileSync(`fault${round}`, ''); await commit(`Prove fault ${round}`, 'It fails.'); }
+  reply(round <= weak ? `fault ${round}\nWRITE fixed${round} yes` : 'I found nothing.');
 } else if (prompt.startsWith('Answer a question')) {
   reply('', { answer: `Files: ${fs.readdirSync('.').join(', ')}.${prompt.includes('What was asked and done before') ? ' I know what came before.' : ''}` });
 } else if (prompt.startsWith('These are pictures')) {

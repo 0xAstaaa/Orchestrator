@@ -9,7 +9,7 @@ export function readCosts(events) {
   const lanes = new Map(), ended = new Map();
   let checks = 0;
   for (const e of events) {
-    if (e.type === 'lane' && !['working', 'idle'].includes(e.state)) ended.set(e.id, e.state);
+    if (e.type === 'lane' && !['working', 'idle', 'left'].includes(e.state)) ended.set(e.id, e.state);
     if (e.type !== 'usage') continue;
     const tokens = (e.input ?? 0) + (e.output ?? 0);
     if (e.kind === 'work') { const l = lanes.get(e.lane) ?? {}; l[e.agent] = (l[e.agent] ?? 0) + tokens; lanes.set(e.lane, l); }

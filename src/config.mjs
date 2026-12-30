@@ -91,7 +91,7 @@ export function readConfig(home) {
     problems.push('"commits" needs both "name" and "email". Until then your git settings are used.');
     author = undefined;
   }
-  const value = { file, stamp, agents, author, problems };
+  const value = { file, stamp, agents, author, problems, updates: raw?.updates !== false };
   cache.set(file, { stamp, value, raw });
   return value;
 }

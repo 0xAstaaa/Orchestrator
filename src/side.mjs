@@ -18,6 +18,9 @@ export function progressText(events, now = Date.now()) {
     if (e.type === 'status') { status = e.status + (e.error ? ` (${e.error})` : ''); }
     if (e.type === 'lane' && p) { p.state = e.state + (e.error ? ` (${e.error})` : ''); if (e.state === 'working') { p.from ??= e.t; p.to = undefined; } else p.to = e.t; if (e.summary) p.summary = e.summary; }
     if (e.type === 'handover' && p) p.agent = e.agent;
+    if (e.type === 'changed') Object.assign(parts.get(e.sub.id) ?? {}, e.sub);
+    if (e.type === 'dropped' && p?.state === 'not started') parts.delete(e.lane);
+    if (e.type === 'talk') told.push(e.error ? `The planner could not answer the user: ${line(e.error, 300)}` : `The planner answered the user: ${line(e.text, 800)}`);
     if (e.type === 'act' && p && e.state !== 'running') p.acts.push(`${since(e.t)}, ${e.kind}: ${line(e.text, 300)}`);
     if (e.type === 'commit' && p) p.acts.push(`${since(e.t)}, commit: ${line(e.subject, 200)}. ${line(e.body, 400)} Files: ${e.files.slice(0, 15).map((f) => f.path).join(', ')}`);
     if (e.type === 'message') told.push(`The user wrote to ${p?.title ?? e.lane}: ${line(e.text, 500)}`);
