@@ -23,6 +23,30 @@ export function readStats(events) {
   }
   return agents;
 }
+/**
+ * Total tokens spent across tasks, bucketed by calendar period (local time):
+ * today (since midnight), this week (since Monday), this month (since the 1st),
+ * and all time. `usage` is a flat list of usage events, each with t, input, output.
+ */
+export function usageTotals(usage, now = Date.now()) {
+  const d = new Date(now);
+  const startDay = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const startWeek = startDay - ((d.getDay() + 6) % 7) * 86400000; // Monday as the week's start
+  const startMonth = new Date(d.getFullYear(), d.getMonth(), 1).getTime();
+  const out = { day: 0, week: 0, month: 0, all: 0, since: now };
+  for (const e of Array.isArray(usage) ? usage : []) {
+    const tok = (e?.input ?? 0) + (e?.output ?? 0);
+    if (!tok) continue;
+    const t = e.t ?? 0;
+    out.all += tok;
+    if (t >= startDay) out.day += tok;
+    if (t >= startWeek) out.week += tok;
+    if (t >= startMonth) out.month += tok;
+    if (t && t < out.since) out.since = t;
+  }
+  return out;
+}
+
 export function addStats(all) {
   const total = {};
   for (const one of all) for (const [id, s] of Object.entries(one)) for (const [k, v] of Object.entries(s)) (total[id] ??= {})[k] = (total[id][k] ?? 0) + v;

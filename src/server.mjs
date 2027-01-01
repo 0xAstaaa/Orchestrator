@@ -22,7 +22,7 @@ import { mayAsk, openRemote, withoutPower } from './remote.mjs';
 import { nextTime, openSchedule } from './schedule.mjs';
 import { openSide } from './side.mjs';
 import { sandboxLogin, sandboxState } from './sandbox.mjs';
-import { addStats, readStats, recordText } from './stats.mjs';
+import { addStats, readStats, recordText, usageTotals } from './stats.mjs';
 import { listSkills, readSkill, removeSkill, saveSkill } from './skills.mjs';
 import { forecast, openRates, readCosts } from './forecast.mjs';
 import { openTemplates } from './templates.mjs';
@@ -334,6 +334,18 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     }));
   }
 
+  // Total tokens spent across every task, bucketed by day/week/month/all-time.
+  const usageOf = new Map(); // run id -> { stamp, events: [{ t, input, output }] }
+  function tokenTotals() {
+    const runs = listRuns(), events = [];
+    for (const { id } of runs) {
+      const { mtimeMs } = fs.statSync(path.join(runsDir, id, 'events.jsonl'), { throwIfNoEntry: false }) ?? {};
+      if (usageOf.get(id)?.stamp !== mtimeMs) usageOf.set(id, { stamp: mtimeMs, events: history(id).filter((e) => e.type === 'usage').map((e) => ({ t: e.t, input: e.input, output: e.output })) });
+      events.push(...usageOf.get(id).events);
+    }
+    return { ...usageTotals(events), runs: runs.length };
+  }
+
   /** What a plan with these parts will probably use. `parts` names the agent of each. */
   function forecastFor(id, parts) {
     const r = readRun(id, home), events = history(id), run = events.find((e) => e.type === 'run') ?? {}, options = r.options ?? {};
@@ -547,6 +559,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
         };
       }
       if (area === 'stats') return allStats();
+      if (area === 'tokens') return tokenTotals();
       if (area === 'memory') return { projects: memory.all() };
       if (area === 'templates') return { templates: templates.list() };
       if (area === 'schedule') return { tasks: schedule.list().map(({ options, files, ...s }) => ({ ...s, maxTokens: options.maxTokens, autoMerge: options.autoMerge && Boolean(options.test), supervise: options.supervise, question: options.question,

@@ -1032,8 +1032,18 @@ function showAccounts() {
   const wrong = el('div', { className: 'wrong', role: 'alert' });
   const again = el('button', { type: 'button', className: 'button', onclick: () => loadBook(true) }, 'Check again');
   const books = el('div', { className: 'books' });
+  // Total tokens spent across every task, by period. Just the totals, not per task.
+  const totals = el('section', { className: 'token-totals', 'aria-label': 'Tokens spent across all tasks' });
+  const drawTotals = (t) => {
+    const fig = (n, label) => el('div', {}, el('p', { className: 'figure', title: `${(n ?? 0).toLocaleString()} tokens` }, tokens(n)), el('p', { className: 'small soft' }, label));
+    totals.replaceChildren(el('h2', {}, 'Tokens spent across all tasks'),
+      el('div', { className: 'figures' }, fig(t.day, 'Today'), fig(t.week, 'This week'), fig(t.month, 'This month'), fig(t.all, 'All time')),
+      el('p', { className: 'small soft' }, `Across ${plural(t.runs ?? 0, 'task')}${t.all ? `, since ${new Date(t.since).toLocaleDateString()}` : ''}.`));
+  };
+  const loadTotals = () => api('/api/tokens').then(drawTotals).catch(() => {});
+  loadTotals();
   main.replaceChildren(el('div', { className: 'page' }, el('header', {}, el('div', {}, el('h1', {}, 'Agents'), el('p', { className: 'soft' }, 'The coding agents in your config, with their accounts, usage and models. Checking costs nothing.')),
-    el('div', { className: 'row here-only' }, again, el('button', { type: 'button', className: 'button', onclick: attempt(async () => { await api('/api/config/open', {}); toast('The config opened in your editor. Changes show here as soon as you save.', true); }) }, icon('edit'), 'Edit config'), el('button', { type: 'button', className: 'button main', onclick: attempt(() => addAgent()) }, icon('plus'), 'Add agent'))), wrong, books));
+    el('div', { className: 'row here-only' }, again, el('button', { type: 'button', className: 'button', onclick: attempt(async () => { await api('/api/config/open', {}); toast('The config opened in your editor. Changes show here as soon as you save.', true); }) }, icon('edit'), 'Edit config'), el('button', { type: 'button', className: 'button main', onclick: attempt(() => addAgent()) }, icon('plus'), 'Add agent'))), totals, wrong, books));
   async function addAgent() {
     const { presets, file } = await api('/api/config');
     const row = (p) => el('li', {}, el('div', {}, el('h3', {}, p.name), el('p', { className: 'small soft' }, [p.through ? `Runs through ${p.through}\u2019s program` : p.found ? 'Found on this computer' : 'Not installed on this computer', p.key && `needs ${p.key}`].filter(Boolean).join(', '))),

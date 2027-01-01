@@ -6,7 +6,7 @@ import { readConfig } from '../src/config.mjs';
 import { nextStep, readRun } from '../src/orchestrate.mjs';
 import { run } from '../src/proc.mjs';
 import { openQueue, openUploads } from '../src/queue.mjs';
-import { addStats, readStats } from '../src/stats.mjs';
+import { addStats, readStats, usageTotals } from '../src/stats.mjs';
 import { bins, setup, sub, plan, two } from './helpers.mjs';
 
 process.env.ORCH_DOCKER_BIN = path.join(import.meta.dirname, 'fake-docker.mjs');
@@ -39,6 +39,19 @@ describe('more features', { concurrency: 3 }, () => {
     assert.equal(s.codex.input, 0);
     assert.ok(s.claude.input > 0 && s.claude.ms > 0);
     assert.equal(addStats([s, s]).claude.parts, 2);
+  });
+  it('totals tokens by day, week, month and all time', () => {
+    const now = new Date(2027, 0, 15, 12, 0, 0).getTime(), day = 86400000; // Friday 15 Jan 2027, noon
+    const ev = [
+      { t: now, input: 100, output: 10 },            // today
+      { t: now - 2 * day, input: 50, output: 0 },    // this week (Mon 11th on), not today
+      { t: now - 10 * day, input: 1000, output: 0 }, // this month, not this week
+      { t: now - 40 * day, input: 7000, output: 0 }, // older: all-time only
+      { t: now, input: 0, output: 0 },               // no tokens -> ignored
+    ];
+    const r = usageTotals(ev, now);
+    assert.deepEqual([r.day, r.week, r.month, r.all], [110, 160, 1160, 8160]);
+    assert.deepEqual(usageTotals([], now), { day: 0, week: 0, month: 0, all: 0, since: now });
   });
   it('can pick later, after stopping at the question', async (t) => {
     const x = setup(t), o = { task: 'WRITE new.txt N', compare: true, options: {} };

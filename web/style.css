@@ -357,6 +357,10 @@ dialog.drawer[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); an
 .page { max-width: 72rem; padding: 1.75rem 2rem 3rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.75rem; }
 .page > header { display: flex; justify-content: space-between; gap: 1.5rem; align-items: flex-start; }
 .page > header p { max-width: 60ch; margin-top: 0.375rem; }
+.token-totals { display: grid; gap: 0.75rem; padding: 1.125rem 1.25rem; border: 1px solid var(--line); border-radius: var(--r); margin-bottom: 0.5rem; }
+.token-totals .figures { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1rem; }
+.token-totals .figures .figure { font: 600 1.6rem/1.1 var(--display); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+@media (max-width: 48rem) { .token-totals .figures { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .books { display: grid; }
 .book { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 5fr) minmax(0, 5fr); gap: 1rem 2.5rem; padding: 1.5rem 0; border-top: 1px solid var(--line); align-items: start; }
 .book > header { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.75rem 0.875rem; }
