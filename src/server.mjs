@@ -11,7 +11,9 @@ import { openAccounts, checkAccount, hasAccounts, openWindow, openTerminal, open
 import { openDiscord } from './discord.mjs';
 import { findAgent, locate } from './find.mjs';
 import { UserError, inspectFolder, tryGit } from './git.mjs';
-import { githubChecks, findGh, githubState, openIssues, openPullRequest, pushProject } from './github.mjs';
+import { githubChecks, findGh, githubState, openIssues, openPullRequest, pushProject, openPullFor, issueComments, updatePullRequest } from './github.mjs';
+import { outdatedDeps, upgradeTaskText } from './deps.mjs';
+import { trimRun, canTrim, canTrimAuto, dirSize } from './storage.mjs';
 import { levelOf, levelsOf } from './permissions.mjs';
 import { openMemory } from './memory.mjs';
 import { PICTURE } from './pictures.mjs';
@@ -137,7 +139,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     planner: defOf(b.planner) ? b.planner : undefined, test: text(b.test), setup: text(b.setup),
     review: Boolean(b.review), fix: Boolean(b.fix), auto: Boolean(b.auto), compare: Boolean(b.compare), supervise: Boolean(b.supervise) && !b.compare, findTests: b.findTests !== false, maxTokens: Math.max(0, Math.min(1e10, Math.round(Number(b.maxTokens) || 0))), partTokens: b.partTokens === undefined ? 1e7 : Math.max(0, Math.min(1e10, Math.round(Number(b.partTokens) || 0))), autoMerge: Boolean(b.autoMerge),
     askFirst: b.askFirst !== false, pictures: b.pictures !== false, autoSwitch: b.autoSwitch !== false, security: b.security !== false, circles: b.circles !== false, changeAgent: b.changeAgent !== false, learn: b.learn !== false, critic: b.critic === true, duel: b.duel === true, preview: b.preview !== false, explain: b.question === true && b.explain === true, question: b.question === true,
-    issue: Number.isInteger(b.issue?.number) && b.issue.number > 0 ? { number: b.issue.number } : undefined,
+    issue: Number.isInteger(b.issue?.number) && b.issue.number > 0 ? { number: b.issue.number, ...(typeof b.issue.pull === 'string' && b.issue.pull ? { pull: b.issue.pull.slice(0, 200) } : {}) } : undefined,
     skills: (Array.isArray(b.skills) ? b.skills : []).map(String).slice(0, 50), autoSkills: Boolean(b.autoSkills),
   });
   /** Runs from before options were kept: read what they used from their history. */
@@ -157,8 +159,10 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
       const before = summary(String(b.parent));
       if (!['merged', 'kept', 'reported'].includes(before.status)) throw new UserError('Finish this task first.');
       const was = optionsOf(before.id), next = defOf(b.agent) && canPlan(defOf(b.agent)) ? { planner: b.agent, agents: was.agents && [...new Set([...was.agents, b.agent])] } : {};
+      // withModels keeps the parent's issue flag; a pull-request follow-up sets its own { number, pull }. Either way the plan is always shown, because launch turns off auto and autoMerge when issue is set.
+      const base = withModels({ ...was, ...next }, b.models);
       return launch({ id: newRunId(), task, folder: before.root, // Extra permissions were given for one task, so a follow-up starts without them.
-        options: { ...withModels({ ...was, ...next }, b.models), compare: false, question: b.question === true, explain: false, permissions: {} }, parent: before.id, agreed: b.agreed, files: attached });
+        options: { ...base, compare: false, question: b.question === true, explain: false, permissions: {}, ...(b.issue ? { issue: cleanOptions(b).issue } : {}) }, parent: before.id, agreed: b.agreed, files: attached });
     }
     if (!String(b.folder ?? '').trim()) throw new UserError('Choose a project folder first.');
     const options = cleanOptions(b);
@@ -261,6 +265,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
       if (!started && !run.question) startNext(run.root);
       night.tick().catch((e) => console.error(e));
       learnFrom(id, result?.status);
+      trimFinished().catch((e) => console.error(e)); // a finished task's working copies are no longer needed
       const noting = closing ? null : Promise.all(plans.filter((p) => p.before?.length && took.get(p.k)).map(async ({ k, before }) => { try { await checkOne(k); rates.note(k, before, checked.get(k)?.status?.windows, took.get(k)); } catch { /* the account is gone */ } })).finally(() => pending.delete(noting));
       if (noting) { pending.add(noting); await noting; }
     });
@@ -345,6 +350,33 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     }
     return { ...usageTotals(events), runs: runs.length };
   }
+
+  // How much disk each run's working copies take, and which can be freed. Finished runs keep their history; only the copies (with build output) go.
+  const sizeOf = new Map(); // run id -> { stamp, bytes }
+  function runBytes(id) {
+    const dir = path.join(runsDir, id), trees = (readRun(id, home).trees ?? []).filter((d) => fs.existsSync(d));
+    const { mtimeMs } = fs.statSync(path.join(dir, 'events.jsonl'), { throwIfNoEntry: false }) ?? {};
+    const stamp = `${mtimeMs}|${trees.join('|')}`;
+    if (sizeOf.get(id)?.stamp !== stamp) sizeOf.set(id, { stamp, bytes: dirSize(dir) });
+    return sizeOf.get(id).bytes;
+  }
+  function storageView() {
+    // A running task's copies change constantly and are huge while it builds, so they are not walked here; they are freed as its parts finish.
+    const runs = listRuns().map((s) => { const info = readRun(s.id, home); return { id: s.id, task: s.task, status: s.status, live: s.live, root: s.root, bytes: s.live ? null : runBytes(s.id), trimmable: canTrim(info, s.status, s.live) }; });
+    return { runs, total: runs.reduce((n, r) => n + (r.bytes ?? 0), 0), home };
+  }
+  /** Free the working copies of finished runs that still have them. `auto` leaves kept and interrupted runs for the user. Returns how many copies went. */
+  async function trimFinished(auto = true) {
+    const ok = auto ? canTrimAuto : canTrim;
+    let freed = 0;
+    for (const s of listRuns()) {
+      let info; try { info = readRun(s.id, home); } catch { continue; }
+      if (!ok(info, s.status, s.live)) continue;
+      try { freed += (await trimRun(s.id, home)).freed; sizeOf.delete(s.id); } catch (e) { if (!(e instanceof UserError)) console.error(e); }
+    }
+    return freed;
+  }
+  trimFinished().catch((e) => console.error(e)); // reclaim left-over copies from finished runs at start-up
 
   /** What a plan with these parts will probably use. `parts` names the agent of each. */
   function forecastFor(id, parts) {
@@ -461,9 +493,20 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
       return pushProject(r.root, gh, { name: text(b.name), isPublic: b.isPublic === true });
     }
     if (b.action !== 'pr' || r.status !== 'kept') throw new UserError('That cannot be sent.');
+    // A task that came from review comments updates that pull request's branch, instead of opening a second one.
+    if (r.options?.issue?.pull) return updatePullRequest(r.root, gh, { branch: r.combined, head: r.options.issue.pull });
     const { plan } = history(id).findLast((e) => e.type === 'plan');
     const parts = plan.subtasks.map((s) => `- ${s.title} `).join('\n');
     return openPullRequest(r.root, gh, { branch: r.combined, base: r.branch, title: r.task.split('\n')[0].slice(0, 70), body: `${plan.rewritten_task}\n\nParts:\n${parts}\n${r.options?.issue ? `\nCloses #${r.options.issue.number}\n` : ''}` });
+  }
+
+  /** The open pull request that this kept task's branch is the head of, with its unresolved review comments. */
+  async function prFor(id) {
+    const r = readRun(id, home);
+    if (r.status !== 'kept' || !r.combined) return { pr: null };
+    const oid = await tryGit(r.root, 'rev-parse', r.combined);
+    if (oid.code !== 0) return { pr: null };
+    return { pr: await openPullFor(r.root, gh, oid.stdout.trim()) };
   }
 
   function listFolders(input) {
@@ -560,13 +603,18 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
       }
       if (area === 'stats') return allStats();
       if (area === 'tokens') return tokenTotals();
+      if (area === 'storage') return storageView();
       if (area === 'memory') return { projects: memory.all() };
       if (area === 'templates') return { templates: templates.list() };
       if (area === 'schedule') return { tasks: schedule.list().map(({ options, files, ...s }) => ({ ...s, maxTokens: options.maxTokens, autoMerge: options.autoMerge && Boolean(options.test), supervise: options.supervise, question: options.question,
         // More than the standard permissions are a standing grant here, so they are always shown.
         wide: defs().filter((d) => !options.agents || options.agents.includes(d.id)).flatMap((d) => { const l = levelOf(d, options.permissions?.[d.id]); return ['commands', 'full'].includes(l) ? [`${d.name}: ${levelsOf(d).find((x) => x.id === l)?.name ?? l}`] : []; }) })) };
       if (area === 'checks') return githubChecks((await inspectFolder(mine(url.searchParams.get('folder') || '.'))).root, gh, url.searchParams.has('log'));
-      if (area === 'issues') return { issues: await openIssues((await inspectFolder(mine(url.searchParams.get('folder') || '.'))).root, gh) };
+      if (area === 'issues') {
+        const root = (await inspectFolder(mine(url.searchParams.get('folder') || '.'))).root, number = Number(url.searchParams.get('number'));
+        return number > 0 ? { comments: await issueComments(root, gh, number) } : { issues: await openIssues(root, gh) };
+      }
+      if (area === 'deps') { const d = await outdatedDeps((await inspectFolder(url.searchParams.get('folder') || '.')).root); return { ...d, task: upgradeTaskText(d) }; }
       if (area === 'config') {
         const have = new Set(defs().map((d) => d.id));
         return { file: readConfig(home).file, presets: Object.entries(PRESETS).filter(([x]) => !have.has(x)).map(([x, p]) => ({ id: x, name: p.name, found: locate({ ...p, id: x }).length > 0, key: p.key?.match(/\w+/)?.[0], through: p.engine === 'claude' ? 'Claude' : undefined })) };
@@ -599,6 +647,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
       if (area === 'runs' && isRunId(id ?? '') && action === 'forecast') return forecastFor(id, (url.searchParams.get('parts') ?? '').split(',').filter(Boolean));
       if (area === 'runs' && isRunId(id ?? '') && action === 'side') { readRun(id, home); return side.list(id); }
       if (area === 'runs' && isRunId(id ?? '') && action === 'github') return githubState(readRun(id, home).root, gh);
+      if (area === 'runs' && isRunId(id ?? '') && action === 'pr') return prFor(id);
       if (area === 'skills' && id) return readSkill(home, id);
       if (area === 'skills') {
         const root = url.searchParams.get('folder') ? mine(url.searchParams.get('folder')) : undefined;
@@ -627,6 +676,7 @@ export function createApp({ home = defaultHome(), agents: getAgents = checkAgent
     }
     if (req.method === 'POST' && area === 'recipes') { const body = await read(2000000); if (id === 'export') return exportRecipe(body); if (id === 'look') return readRecipe(body.text); if (id === 'import') return importRecipe(body); return null; }
     if (req.method === 'POST' && area === 'restart') { const body = await read(); if (id === 'cancel') stayOn(); else await restart(body.now === true); return {}; }
+    if (req.method === 'POST' && area === 'storage') { await read(); if (id && isRunId(id)) { if (active.has(id)) throw new UserError('This task is still running.'); sizeOf.delete(id); return trimRun(id, home); } return { freed: await trimFinished(false) }; }
     if (req.method === 'POST' && area === 'rules') { const body = await read(), { root } = await inspectFolder(String(body.folder ?? '').trim() || '.'); rules.set(root, body); return rules.get(root); }
     if (req.method === 'POST' && area === 'discord') { // its address is as good as a password, so it never leaves this computer again
       const body = await read();

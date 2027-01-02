@@ -164,6 +164,32 @@ describe('server', { concurrency: 3 }, () => {
     await a.post(`/api/runs/${id}/github`, { action: 'push', name: 'y', isPublic: true });
     assert.match(fs.readFileSync(process.env.FAKE_GH_LOG, 'utf8'), /"repo","create","y","--public"/);
   });
+  it('gates a pull-request follow-up and updates that pull request instead of opening a new one', async (t) => {
+    const a = await app(t);
+    process.env.FAKE_GH_LOG = path.join(a.x.home, '..', 'gh.log');
+    // A first task runs entirely on its own: auto approves the plan, and auto-merge takes it in once the test passes.
+    const { id } = await a.start(plan(sub('a', 'claude', ['a.txt'], 'WRITE a.txt A')), { auto: true, autoMerge: true, security: false, findTests: false, test: 'node -e "process.exit(0)"' });
+    await a.watch(id, () => false);
+    assert.equal((await a.get('/api/state')).runs.find((r) => r.id === id).status, 'merged');
+    const bare = path.join(a.x.home, '..', 'bare.git');
+    a.x.g('init', '-q', '--bare', bare); a.x.g('remote', 'add', 'origin', bare); a.x.g('push', '-q', '-u', 'origin', 'main');
+    // The follow-up comes from a pull request's review comments: a stranger's text, so it must still show the plan and ask before merging, although the parent ran on its own.
+    const next = await a.post('/api/runs', { parent: id, issue: { number: 5, pull: 'pr-branch' }, task: JSON.stringify([plan(sub('c', 'claude', ['c.txt'], 'WRITE c.txt C'))]) });
+    assert.deepEqual((await a.watch(next.id, (e) => e.type === 'run'))[0].issue, { number: 5, pull: 'pr-branch' });
+    const pq = (await a.watch(next.id, isAsk('plan'))).at(-1).n;
+    await a.post(`/api/runs/${next.id}/answer`, { ask: pq, yes: true });
+    const mq = (await a.watch(next.id, isAsk('merge'))).at(-1).n;
+    await a.post(`/api/runs/${next.id}/answer`, { ask: mq, yes: false }); // keep it, do not merge
+    await a.watch(next.id, () => false);
+    assert.equal((await a.get('/api/state')).runs.find((r) => r.id === next.id).status, 'kept');
+    // Sending it updates the pull request's branch; it does not open a second pull request.
+    process.env.FAKE_GH_PRS = JSON.stringify([{ url: 'https://github.com/me/x/pull/5' }]);
+    const sent = await a.post(`/api/runs/${next.id}/github`, { action: 'pr' });
+    // updatePullRequest returns the existing pull request's url (pull/5); openPullRequest would have returned the fake "pr create" url (pull/1). So this proves it updated rather than opened one.
+    assert.equal(sent.url, 'https://github.com/me/x/pull/5');
+    assert.match(a.x.g('--git-dir', bare, 'branch'), /pr-branch/); // the work was pushed to the pull request's branch
+    delete process.env.FAKE_GH_PRS;
+  });
   it('lists, writes and removes skills', async (t) => {
     const a = await app(t);
     assert.equal((await a.post('/api/skills', { name: 'My way', description: 'When', text: 'Do' })).id, 'my-way');

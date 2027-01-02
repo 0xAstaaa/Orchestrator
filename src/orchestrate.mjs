@@ -433,13 +433,13 @@ export async function orchestrate(opts) {
   let plan;
   let talk = null; // hears what the user tells the planner; null when it is too late, or too early
   let askAgain = null; // takes back the question whether to go on, because the user wrote something else
-  const sendTo = (lane, words) => {
+  const sendTo = (lane, words, now) => {
     messages.set(lane, [...messages.get(lane) ?? [], words]);
     undelivered.set(lane, (undelivered.get(lane) ?? 0) + 1);
     if (lane !== 'supervisor') fs.appendFileSync(inboxOf(lane), `${JSON.stringify(words)}\n`);
-    emit({ type: 'message', lane, text: words });
+    emit({ type: 'message', lane, text: words, ...(now ? { now: true } : {}) });
   };
-  if (opts.control) opts.control.message = (lane, text) => {
+  if (opts.control) opts.control.message = (lane, text, now) => {
     const words = String(text ?? '').trim().slice(0, 4000);
     if (!words) throw new UserError('Write a message first.');
     if (lane === 'supervisor') {
@@ -449,7 +449,11 @@ export async function orchestrate(opts) {
       return;
     }
     if (!plan || !info.approved || closed.has(lane) || ![...plan.subtasks, ...fixes].some((s) => s.id === lane)) throw new UserError('That part is not being worked on, so it cannot get messages.');
-    sendTo(lane, words);
+    // "Read it now" stops the step the agent is on so it picks the message up at once, instead of waiting for the next commit.
+    // Its committed work is safe, what it had not committed stays in its copy, and the same agent carries on: no handover.
+    const nowReading = now && info.lanes[lane]?.status === 'working' && stoppers.has(lane);
+    sendTo(lane, words, nowReading);
+    if (nowReading) { wantedFor.set(lane, doing.get(lane) ?? info.lanes[lane].agent); stoppers.get(lane).abort(); }
   };
   /** Give a part to an agent, and with `how` { model, efforts, rest } also to a model. The same agent can go on with another model. */
   if (opts.control) opts.control.handOver = (lane, to, how) => {
@@ -510,7 +514,7 @@ export async function orchestrate(opts) {
   async function makePlan(readFrom, change) {
     let problems, who = planner;
     for (let attempt = 1; attempt <= 2; attempt++) {
-      const prompt = plannerPrompt(task, { agents, problems, offered, wanted, before: parent ? storyOf(parent.runId, home, brought) : '', change, files, tools, record: opts.record, stage: info.stage, supervise: supervise && planner, mayAsk: mayAsk(), answers: info.answers, lessons: lessons(), models: opts.modelChoices, issue: Boolean(opts.issue) });
+      const prompt = plannerPrompt(task, { agents, problems, offered, wanted, before: parent ? storyOf(parent.runId, home, brought) : '', change, files, tools, record: opts.record, stage: info.stage, supervise: supervise && planner, mayAsk: mayAsk(), answers: info.answers, lessons: lessons(), models: opts.modelChoices, issue: opts.issue });
       const r = await call(who, 'plan', { cwd: readFrom, prompt, files, readable: files.length ? [filesDir] : [], schema: planSchema(ids), name: `plan-${attempt}` });
       checkpoint();
       if (!r.ok) throw new UserError(noAnswer('planner', r));
@@ -1072,6 +1076,9 @@ export async function orchestrate(opts) {
       if (!compare && results.get(s.id).status === 'done') await inTurn(async () => {
         const error = await bringIn(s);
         if (error) { clash ??= error; return; }
+        // The part is in the combined work now, so its own copy (with its build output) is no longer needed.
+        // Freeing it here keeps peak disk to the parts still building; its commits stay on its branch, and a continue reopens a copy from there.
+        if ((await removeTrees(repo.root, [tree.dir])).length === 0) save({ trees: info.trees.filter((d) => d !== tree.dir) });
         if (plan.subtasks.some((x) => x.depends_on.includes(s.id) && !settled.has(x.id))) sound = await buildCheck(s);
         if (sound) { good = await git(merged.dir, 'rev-parse', 'HEAD'); await tellReady(); showPreview(); }
         if (info.status !== 'working' && settled.size + 1 < plan.subtasks.length) status('working');
@@ -1489,7 +1496,7 @@ export async function orchestrate(opts) {
 }
 
 /** Remove agents' copies. Returns the ones another program still uses. */
-async function removeTrees(root, trees) {
+export async function removeTrees(root, trees) {
   const busy = [];
   for (const dir of trees) {
     if (fs.existsSync(path.join(dir, '.git'))) await tryGit(root, 'worktree', 'remove', '--force', dir);

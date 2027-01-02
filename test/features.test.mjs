@@ -132,6 +132,20 @@ describe('features', { concurrency: 3 }, () => {
     assert.deepEqual(x.of('delivered').map((e) => e.lane).sort(), ['a', 'b']);
     assert.throws(() => control.message('a', 'too late'), /not being worked on/);
   });
+  it('delivers a message now, stopping the step, and the same agent carries on', async (t) => {
+    const x = setup(t), control = {};
+    const r = await x.go(plan(sub('a', 'claude', ['a.txt'], 'SAY one\nWRITE a.txt A\nONCE ../../../first\nHANG claude'), sub('b', 'codex', ['b.txt'], 'WRITE b.txt B')), {
+      control, emit: (e) => {
+        x.events.push(e);
+        if (e.text === 'one' && !x.of('message').some((m) => m.lane === 'a')) control.message('a', 'keep it simple', true);
+      },
+    });
+    assert.equal(r.status, 'merged', r.error);
+    assert.ok(x.has('a.txt')); // its uncommitted work survived the interruption
+    assert.equal(x.of('message').find((m) => m.lane === 'a').now, true);
+    assert.ok(x.of('delivered').some((e) => e.lane === 'a')); // it read the message
+    assert.ok(!x.of('handover').some((e) => e.lane === 'a')); // the same agent carried on: no handover
+  });
   it('hands chosen skills to the agent, readable but not writable', async (t) => {
     const x = setup(t);
     saveSkill(x.home, { name: 'House style', description: 'How we write', text: 'Be brief.' });

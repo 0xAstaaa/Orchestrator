@@ -7,10 +7,73 @@ import { nextStep, readRun } from '../src/orchestrate.mjs';
 import { run } from '../src/proc.mjs';
 import { openQueue, openUploads } from '../src/queue.mjs';
 import { addStats, readStats, usageTotals } from '../src/stats.mjs';
+import { parseOutdated, upgradeTaskText, outdatedDeps } from '../src/deps.mjs';
+import { trimRun } from '../src/storage.mjs';
 import { bins, setup, sub, plan, two } from './helpers.mjs';
 
 process.env.ORCH_DOCKER_BIN = path.join(import.meta.dirname, 'fake-docker.mjs');
 const { sandboxLogin, sandboxState } = await import('../src/sandbox.mjs');
+
+describe('freeing disk from finished runs', () => {
+  it('frees a kept run\u2019s working copies but keeps its history and branches', async (t) => {
+    const x = setup(t);
+    const r = await x.go(plan(sub('a', 'claude', ['a.txt'], 'WRITE a.txt A')), { ask: async (k) => k !== 'merge' }); // keep it, do not merge
+    assert.equal(r.status, 'kept', r.error);
+    const runDir = path.join(x.home, 'runs', r.runId);
+    const trees = (JSON.parse(fs.readFileSync(path.join(runDir, 'run.json'), 'utf8')).trees ?? []).filter((d) => fs.existsSync(d));
+    assert.ok(trees.length >= 1); // the combined copy is still on disk
+    const branches = () => x.g('branch', '--list').split('\n').filter(Boolean).length, before = branches();
+    const res = await trimRun(r.runId, x.home);
+    assert.ok(res.freed >= 1, 'freed a copy');
+    for (const d of trees) assert.ok(!fs.existsSync(d), 'the copy is gone');
+    assert.ok(fs.existsSync(path.join(runDir, 'events.jsonl')), 'history kept');
+    assert.equal(JSON.parse(fs.readFileSync(path.join(runDir, 'run.json'), 'utf8')).trimmed, true);
+    assert.equal(branches(), before); // branches kept, so the work is not lost
+  });
+  it('frees a part\u2019s copy as soon as it is merged, during the run', async (t) => {
+    const x = setup(t);
+    const r = await x.go(plan(sub('a', 'claude', ['a.txt'], 'WRITE a.txt A'), sub('b', 'codex', ['b.txt'], 'WAIT ../../../go\nWRITE b.txt B')), {
+      emit: (e) => { x.events.push(e); if (e.type === 'lane' && e.id === 'a' && e.state === 'done') fs.writeFileSync(path.join(x.home, 'go'), ''); },
+    });
+    assert.equal(r.status, 'merged', r.error);
+    // Part a's own copy was removed once it merged, so it is not among the run's trees at the end.
+    const aTree = path.join(x.home, 'runs', r.runId, 'a');
+    assert.ok(!fs.existsSync(aTree), 'the merged part\u2019s copy was freed');
+  });
+});
+
+describe('dependency upgrades', () => {
+  it('reads npm outdated into a list, dropping up-to-date and unparsable entries', () => {
+    const out = parseOutdated(JSON.stringify({
+      left: { current: '1.0.0', wanted: '1.2.0', latest: '2.0.0' },
+      right: { current: '3.4.5', wanted: '3.4.5', latest: '3.4.5' }, // already the newest
+      nope: 'garbage',
+      fresh: { wanted: '0.1.0', latest: '0.2.0' }, // not installed yet
+    }));
+    assert.deepEqual(out, [
+      { name: 'fresh', current: '(none)', wanted: '0.1.0', latest: '0.2.0', major: false },
+      { name: 'left', current: '1.0.0', wanted: '1.2.0', latest: '2.0.0', major: true },
+    ]);
+    assert.deepEqual(parseOutdated('not json'), []);
+  });
+  it('builds a task that chains the parts, and warns when nothing can install', () => {
+    const deps = [{ name: 'left', current: '1.0.0', wanted: '1.2.0', latest: '2.0.0', major: true }];
+    const ok = upgradeTaskText({ manager: 'npm', deps });
+    assert.match(ok, /one after another/);
+    assert.match(ok, /left: 1\.0\.0 -> 2\.0\.0.*\[major\]/);
+    assert.doesNotMatch(ok, /commands. permission/);
+    assert.match(upgradeTaskText({ manager: 'npm', deps }, false), /commands. permission/);
+    assert.equal(upgradeTaskText({ manager: 'npm', deps: [] }), ''); // nothing to do
+    assert.match(upgradeTaskText({ manager: null, deps: [] }), /package manifest/); // generic text for other projects
+  });
+  it('sees an npm project only when it has a package.json, and parses what npm prints', async (t) => {
+    const x = setup(t, { git: false });
+    assert.deepEqual(await outdatedDeps(x.repo, async () => ({ stdout: '{}' })), { manager: null, deps: [] });
+    fs.writeFileSync(path.join(x.repo, 'package.json'), '{"name":"p"}');
+    const fake = async (cmd, a, o) => { assert.match(cmd, /npm outdated/); assert.ok(o.shell); return { stdout: JSON.stringify({ dep: { current: '1.0.0', wanted: '1.0.0', latest: '1.1.0' } }) }; };
+    assert.deepEqual((await outdatedDeps(x.repo, fake)).deps, [{ name: 'dep', current: '1.0.0', wanted: '1.0.0', latest: '1.1.0', major: false }]);
+  });
+});
 
 describe('more features', { concurrency: 3 }, () => {
   it('lets an agent combine two versions of the same lines', async (t) => {

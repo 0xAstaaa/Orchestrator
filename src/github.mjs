@@ -75,6 +75,54 @@ async function push(root, gh, ref) {
 }
 const webAddress = (url) => { const m = url.match(/github\.com[/:]([^/]+\/[^/]+?)(?:\.git)?\/?$/i); return m ? `https://github.com/${m[1]}` : null; };
 
+const slugOf = (remote) => { const m = String(remote ?? '').match(/github\.com[/:]([^/]+\/[^/]+?)(?:\.git)?\/?$/i); return m ? m[1] : null; };
+
+/** The open pull request whose head commit is `oid`, with its unresolved review comments. Only reads. Returns null when there is none. */
+export async function openPullFor(root, gh, oid) {
+  const s = await githubState(root, gh);
+  if (!s.ready || !s.remote || !s.github || !/^[0-9a-f]{7,40}$/.test(oid ?? '')) return null;
+  const r = await call(gh, ['pr', 'list', '--state', 'open', '--limit', '50', '--json', 'number,title,url,headRefName,headRefOid,isCrossRepository'], { cwd: root });
+  if (r.code !== 0) return null;
+  let list; try { list = JSON.parse(r.stdout); } catch { return null; }
+  // A pull request from a fork cannot be pushed to from here, so it is left out.
+  const pr = list.find((p) => !p.isCrossRepository && p.headRefOid === oid);
+  if (!pr) return null;
+  return { number: pr.number, title: String(pr.title), url: pr.url, head: String(pr.headRefName), ...await prComments(root, gh, slugOf(s.remote), pr.number) };
+}
+
+/** A pull request's unresolved review threads and its conversation comments. Only reads. */
+export async function prComments(root, gh, slug, number) {
+  if (!slug) return { threads: [], comments: [] };
+  const [owner, repo] = slug.split('/');
+  const query = 'query($owner:String!,$repo:String!,$n:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$n){reviewThreads(first:100){nodes{isResolved path line comments(first:1){nodes{body author{login}}}}} comments(first:50){nodes{body author{login}}}}}}';
+  const r = await call(gh, ['api', 'graphql', '-F', `owner=${owner}`, '-F', `repo=${repo}`, '-F', `n=${number}`, '-f', `query=${query}`], { cwd: root });
+  if (r.code !== 0) return { threads: [], comments: [] };
+  let pr; try { pr = JSON.parse(r.stdout).data.repository.pullRequest; } catch { return { threads: [], comments: [] }; }
+  const text = (v) => String(v ?? '').replace(/\s+$/g, '').slice(0, 2000);
+  // Only threads nobody has resolved yet: the rest are already dealt with.
+  const threads = (pr?.reviewThreads?.nodes ?? []).filter((t) => !t.isResolved).map((t) => { const c = t.comments?.nodes?.[0] ?? {}; return { path: String(t.path ?? ''), line: Number(t.line) || 0, body: text(c.body), author: c.author?.login ?? '' }; }).filter((t) => t.body).slice(0, 50);
+  const comments = (pr?.comments?.nodes ?? []).map((c) => ({ body: text(c.body), author: c.author?.login ?? '' })).filter((c) => c.body).slice(0, 30);
+  return { threads, comments };
+}
+
+/** The comments written under one issue, oldest first. Only reads. */
+export async function issueComments(root, gh, number) {
+  const s = await githubState(root, gh), slug = slugOf(s.remote);
+  if (!s.ready || !slug || !s.github) return [];
+  const r = await call(gh, ['api', `repos/${slug}/issues/${number}/comments`, '--paginate'], { cwd: root });
+  if (r.code !== 0) return [];
+  let list; try { list = JSON.parse(r.stdout); } catch { return []; }
+  return list.map((c) => ({ body: String(c.body ?? '').replace(/\s+$/g, '').slice(0, 3000), author: c.user?.login ?? '' })).filter((c) => c.body).slice(0, 20);
+}
+
+/** Send the finished work to an existing pull request's branch, without opening a new one. */
+export async function updatePullRequest(root, gh, { branch, head }) {
+  await push(root, gh, `${branch}:refs/heads/${head}`);
+  const r = await call(gh, ['pr', 'list', '--head', head, '--state', 'open', '--limit', '1', '--json', 'url'], { cwd: root });
+  let url = null; try { url = r.code === 0 ? JSON.parse(r.stdout)[0]?.url ?? null : null; } catch { /* leave null */ }
+  return { url };
+}
+
 /** Send the current branch. Makes a repository first when the project has none. */
 export async function pushProject(root, gh, { name, isPublic }) {
   const s = await githubState(root, gh);
